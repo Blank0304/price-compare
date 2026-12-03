@@ -1,6 +1,7 @@
-﻿import { PLATFORMS, parseQty, matchesAll, containsAny } from './parsers.js';
+﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
+import { PLATFORMS, parseQty, matchesAll, containsAny } from './parsers.js?v=1.1.0';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
