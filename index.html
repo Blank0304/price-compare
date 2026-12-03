@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="price-compare-app" content="1">
+<title>比價小幫手｜momo・PChome・酷澎・蝦皮</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏷️</text></svg>">
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --ink: #1d232b; --muted: #6b7380; --line: #e4e7ec;
+    --accent: #0f766e; --accent-soft: #e6f4f2; --warn: #b45309; --warn-soft: #fff7e6; --bad: #b42318;
+    --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; }
+  a { color: inherit; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 60px; }
+  header.top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  header.top h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
+  header.top .sub { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .searchbar { display: flex; gap: 8px; padding: 14px; }
+  .searchbar input { flex: 1; min-width: 0; font: inherit; font-size: 17px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; outline: none; }
+  .searchbar input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--line); background: #fff; padding: 8px 14px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 10px 22px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 0 14px 14px; font-size: 14px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; background: #fff; cursor: pointer; user-select: none; font-size: 13px; }
+  .chip input { margin: 0; }
+  .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .controls label.inline { display: inline-flex; align-items: center; gap: 6px; }
+  .controls select, .controls input[type=text] { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .history { padding: 0 14px 12px; display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); align-items: center; }
+  .history button { font-size: 12px; padding: 2px 10px; border-radius: 999px; }
+  .banner { margin: 14px 0; padding: 14px 16px; border-radius: var(--radius); border: 1px solid #f3d19c; background: var(--warn-soft); }
+  .banner h2 { margin: 0 0 6px; font-size: 17px; }
+  .banner ol { margin: 6px 0 4px; padding-left: 22px; }
+  .banner li { margin: 4px 0; }
+  .banner .install { display: inline-block; margin-top: 4px; background: var(--accent); color: #fff; text-decoration: none; padding: 7px 16px; border-radius: 10px; font-weight: 600; }
+  .banner.ok { border-color: #b7e0d9; background: var(--accent-soft); }
+  .status { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0; }
+  .st { padding: 10px 12px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; border-top: 3px solid var(--pc); }
+  .st b { font-size: 14px; }
+  .st .msg { color: var(--muted); }
+  .st.err .msg { color: var(--bad); }
+  .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--line); border-top-color: var(--pc); border-radius: 50%; animation: s .8s linear infinite; vertical-align: -1px; margin-right: 4px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  h2.sec { font-size: 17px; margin: 26px 0 10px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h2.sec small { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .best { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .best > *, .status > *, .analysis > * { min-width: 0; }
+  .bc { padding: 12px; display: flex; flex-direction: column; gap: 6px; position: relative; border-top: 4px solid var(--pc); }
+  .bc.win { outline: 2px solid var(--accent); }
+  .bc .plat { font-weight: 700; color: var(--pc); font-size: 14px; }
+  .bc .ribbon { position: absolute; top: 10px; right: 10px; background: var(--accent); color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .bc img { width: 100%; height: 150px; object-fit: contain; background: #fafafa; border-radius: 8px; }
+  .bc .name { font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; min-height: 3.9em; }
+  .bc .metric { font-size: 22px; font-weight: 800; }
+  .bc .metric small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  .bc .price { font-size: 13px; color: var(--muted); }
+  .bc .go { margin-top: auto; text-align: center; text-decoration: none; background: var(--pc); color: #fff; border-radius: 9px; padding: 7px; font-weight: 600; font-size: 14px; }
+  .bc.empty { color: var(--muted); font-size: 13px; justify-content: center; align-items: center; min-height: 160px; }
+  .runner { font-size: 12px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 6px; }
+  .runner a { text-decoration: none; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .analysis { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
+  .analysis .card { padding: 14px; }
+  .analysis h3 { margin: 0 0 10px; font-size: 15px; }
+  .bar-row { display: grid; grid-template-columns: 92px 1fr 88px; gap: 8px; align-items: center; font-size: 13px; margin: 9px 0; }
+  .bar-track { position: relative; height: 18px; background: #f0f2f5; border-radius: 5px; }
+  .bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--pc); }
+  .bar-med { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); opacity: .55; }
+  .bar-row .v { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .legend { font-size: 12px; color: var(--muted); }
+  .facts { margin: 0; padding-left: 18px; font-size: 14px; }
+  .facts li { margin: 6px 0; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .tabs button { font-size: 13px; padding: 4px 12px; border-radius: 999px; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fafbfc; position: sticky; top: 0; cursor: pointer; white-space: nowrap; }
+  th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.prod { display: flex; gap: 10px; align-items: center; min-width: 260px; }
+  td.prod img { width: 48px; height: 48px; object-fit: contain; border-radius: 6px; background: #fafafa; flex: none; }
+  td.prod a { text-decoration: none; }
+  td.prod a:hover { text-decoration: underline; }
+  .pb { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; background: var(--pc); border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  .qty { font-size: 12px; border: 1px dashed #c5cbd3; border-radius: 6px; padding: 1px 6px; background: #fff; cursor: pointer; white-space: nowrap; }
+  .qty.warn { border-color: #f0b35b; background: var(--warn-soft); }
+  .qty.edited { border-style: solid; border-color: var(--accent); }
+  .tag { display: inline-block; font-size: 11px; color: var(--muted); background: #f0f2f5; border-radius: 4px; padding: 0 5px; margin: 2px 3px 0 0; }
+  .tag.w { color: var(--warn); background: var(--warn-soft); }
+  .sub2 { color: var(--muted); font-size: 12px; }
+  .rank1 td { background: #f3fbf9; }
+  .tablecard { overflow-x: auto; }
+  .more { display: block; margin: 10px auto; }
+  .empty-hint { text-align: center; color: var(--muted); padding: 40px 10px; }
+  footer { margin-top: 30px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  @media (max-width: 900px) { .best, .status { grid-template-columns: repeat(2, minmax(0, 1fr)); } .analysis { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .best { grid-template-columns: 1fr; } .searchbar { flex-wrap: wrap; } .searchbar button { width: 100%; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>🏷️ 比價小幫手</h1>
+    <span class="sub">一次比 momo・PChome 24h・酷澎・蝦皮，找出每個平台最划算的賣場</span>
+  </header>
+
+  <div id="bridge-banner"></div>
+
+  <div class="card">
+    <form class="searchbar" id="search-form">
+      <input id="kw" type="search" placeholder="想買什麼？例如：舒潔 袖珍包" autocomplete="off" autofocus>
+      <button class="primary" id="go" type="submit">比價</button>
+    </form>
+    <div class="controls" id="controls"></div>
+    <div class="history" id="history"></div>
+  </div>
+
+  <div id="results"></div>
+
+  <footer>
+    <div>・價格是搜尋結果頁上顯示的價格，<b>不含運費、折價券、點數回饋</b>；結帳前請以賣場頁面為準。</div>
+    <div>・「數量」是從商品名稱自動推算的（例如「10抽x30包x4串」＝120包、1200抽），算錯時點一下數量就能修正。</div>
+    <div>・蝦皮多規格商品顯示的是最便宜那個規格的價格，數量可能對不上，會標 ⚠。</div>
+    <div>・蝦皮需要先在這個瀏覽器登入；酷澎和蝦皮偶爾會在背景開一個分頁讀資料，讀完會自動關掉。</div>
+    <div id="ver" style="margin-top:8px"></div>
+  </footer>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
