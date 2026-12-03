@@ -232,6 +232,17 @@ function renderHistory() {
 function render() {
   const el = $('#results');
   if (!state.kw) { el.innerHTML = `<div class="empty-hint">輸入商品名稱後按「比價」。關鍵字越精準結果越好，例如「舒潔 袖珍包」比「衛生紙」好。</div>`; return; }
+  if (!MOCK && !bridge.version) {
+    el.innerHTML = `<div class="banner" style="border-color:#f5b5ad;background:#fff4f2">
+      <h2>⚠ 還沒偵測到「比價小幫手 連線元件」，所以沒辦法搜尋</h2>
+      請逐項檢查，每改一項都要<b>重新整理這一頁</b>：
+      <ol>
+        <li>已安裝 Tampermonkey（篡改猴），而且在 <code>chrome://extensions</code> 裡是開啟的。</li>
+        <li>在 <code>chrome://extensions</code> → 篡改猴「詳細資料」→ <b>「允許使用者指令碼」</b>已打開（這個最常漏掉）。</li>
+        <li>點瀏覽器右上角的篡改猴圖示，清單裡有「比價小幫手 連線元件」，而且開關是開的。沒有的話點上面的「安裝連線元件」。</li>
+      </ol></div>`;
+    return;
+  }
   const items = visibleItems();
   const M = decideMetric(items);
   items.forEach(i => { i.mv = M.value(i); });
