@@ -31,8 +31,10 @@ export const PLATFORMS = {
   shopee: {
     key: 'shopee', name: '蝦皮 Shopee', color: '#ee4d2d',
     home: 'https://shopee.tw/',
-    searchPage: kw => `https://shopee.tw/search?keyword=${enc(kw)}`,
-    requests: kw => [`https://shopee.tw/api/v4/search/search_items?by=relevancy&keyword=${enc(kw)}&limit=60&newest=0&order=desc&page_type=search&scenario=PAGE_GLOBAL_SEARCH&version=2`],
+    // opts.shopeeMall = true → 只搜「蝦皮商城」（官方/品牌/大型通路賣場）
+    searchPage: (kw, opts = {}) => opts.shopeeMall ? `https://shopee.tw/mall/search?keyword=${enc(kw)}` : `https://shopee.tw/search?keyword=${enc(kw)}`,
+    requests: (kw, opts = {}) => [`https://shopee.tw/api/v4/search/search_items?by=relevancy&keyword=${enc(kw)}&limit=60&newest=0&order=desc&page_type=search&version=2`
+      + (opts.shopeeMall ? '&scenario=PAGE_MALL_SEARCH&official_mall=1' : '&scenario=PAGE_GLOBAL_SEARCH')],
     tabFallback: true,
     parse: parseShopee,
   },

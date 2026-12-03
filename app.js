@@ -14,7 +14,7 @@ const store = {
 };
 const settings = Object.assign({
   platforms: Object.fromEntries(P_KEYS.map(k => [k, true])),
-  strict: true, exclude: '', metric: 'auto', hideAds: false,
+  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true,
 }, store.get('settings', {}));
 let overrides = store.get('overrides', {});
 let history = store.get('history', []);
@@ -104,7 +104,7 @@ async function runPlatform(key, kw, token) {
       await new Promise(s => setTimeout(s, 300 + Math.random() * 700));
       items = all[key] || [];
     } else {
-      const urls = p.requests(kw);
+      const urls = p.requests(kw, settings);
       for (let i = 0; i < urls.length; i++) {
         let res = await bridge.request(urls[i], 'direct');
         let parsed = res.ok && res.status < 400 ? p.parse(res.text) : { items: [], error: res.error || `HTTP ${res.status}`, blocked: res.status === 403 };
@@ -209,6 +209,7 @@ function renderControls() {
   $('#controls').innerHTML = `
     <div class="chips">${P_KEYS.map(k => `<label class="chip" style="--pc:${PLATFORMS[k].color}"><input type="checkbox" data-plat="${k}" ${settings.platforms[k] ? 'checked' : ''}><span class="dot" style="background:${PLATFORMS[k].color}"></span>${esc(PLATFORMS[k].name)}</label>`).join('')}</div>
     <label class="inline"><input type="checkbox" id="strict" ${settings.strict ? 'checked' : ''}>標題要包含所有關鍵字</label>
+    <label class="inline" title="蝦皮商城＝品牌官方、大型通路等認證賣場，排除個人賣家和代購"><input type="checkbox" id="shopeeMall" ${settings.shopeeMall ? 'checked' : ''}>蝦皮只看商城</label>
     <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
     <label class="inline">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="例如：濕紙巾 紙手帕" size="16"></label>
     <label class="inline">比較基準 <select id="metric">
@@ -221,6 +222,10 @@ function renderControls() {
   }));
   $('#strict').addEventListener('change', e => { settings.strict = e.target.checked; save(); });
   $('#hideAds').addEventListener('change', e => { settings.hideAds = e.target.checked; save(); });
+  $('#shopeeMall').addEventListener('change', e => {
+    settings.shopeeMall = e.target.checked; save();
+    if (state.kw && settings.platforms.shopee) runPlatform('shopee', state.kw, state.token);
+  });
   $('#exclude').addEventListener('input', e => { settings.exclude = e.target.value; save(); });
   $('#metric').addEventListener('change', e => { settings.metric = e.target.value; save(); });
 }
@@ -256,7 +261,7 @@ function render() {
     return `<div class="card st ${r.status === 'err' ? 'err' : ''}" style="--pc:${p.color}">
       <b>${r.status === 'loading' ? '<span class="spin"></span>' : ''}${esc(p.name)}</b>
       <span class="msg">${esc(r.msg)}${r.status === 'ok' && r.items.length && shown !== r.items.length ? `，符合條件 ${shown} 筆` : ''}${extra}</span>
-      ${r.status !== 'off' ? `<a class="sub2" href="${esc(p.searchPage(state.kw))}" target="_blank" rel="noopener">開原始搜尋頁 ↗</a>` : ''}
+      ${r.status !== 'off' ? `<a class="sub2" href="${esc(p.searchPage(state.kw, settings))}" target="_blank" rel="noopener">開原始搜尋頁 ↗</a>` : ''}
     </div>`;
   }).join('')}</div>`;
 
