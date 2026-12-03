@@ -75,7 +75,7 @@ function renderBanner() {
       <h2>第一次使用？3 個步驟裝好（只要做一次）</h2>
       <ol>
         <li>安裝瀏覽器擴充功能 <a href="${tmUrl}" target="_blank" rel="noopener"><b>Tampermonkey</b></a>（免費）。</li>
-        ${isFF ? '' : `<li>打開 <code>${isEdge ? 'edge' : 'chrome'}://extensions</code> → 找到 Tampermonkey 按「詳細資料」→ 打開 <b>「允許使用者指令碼」</b>（舊版瀏覽器則是打開右上角「開發人員模式」）。</li>`}
+        ${isFF ? '' : `<li>打開 <code>${isEdge ? 'edge' : 'chrome'}://extensions</code> → 找到 Tampermonkey 按「詳細資料」→ 打開 <b>「允許使用者指令碼」</b>（舊版瀏覽器則是打開右上角「開發人員模式」）。打開後請<b>把瀏覽器整個關掉再重開</b>，不然常常不會生效。</li>`}
         <li>點這個按鈕安裝「比價小幫手 連線元件」，在跳出的頁面按 <b>安裝</b>：<br><a class="install" href="./price-compare.user.js">安裝連線元件</a></li>
       </ol>
       <div class="sub2">裝好後重新整理這個網頁就能用了。之後有更新會自動套用。 <button class="link" id="demo">先看看範例畫面</button></div>
@@ -240,6 +240,7 @@ function render() {
         <li>已安裝 Tampermonkey（篡改猴），而且在 <code>chrome://extensions</code> 裡是開啟的。</li>
         <li>在 <code>chrome://extensions</code> → 篡改猴「詳細資料」→ <b>「允許使用者指令碼」</b>已打開（這個最常漏掉）。</li>
         <li>點瀏覽器右上角的篡改猴圖示，清單裡有「比價小幫手 連線元件」，而且開關是開的。沒有的話點上面的「安裝連線元件」。</li>
+        <li>以上都確認了還是不行：<b>把瀏覽器整個關掉（所有視窗）再重開</b>，再打開這個網頁。剛打開「允許使用者指令碼」時通常要這樣才會生效。</li>
       </ol></div>`;
     return;
   }

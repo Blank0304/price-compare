@@ -28,8 +28,8 @@
 1. 登入 GitHub → 右上角 **＋** → **New repository**
    名稱填 `price-compare`，選 **Public** → **Create repository**
 2. 在新倉庫頁面點 **uploading an existing file**，把這個資料夾裡的
-   `index.html`、`app.js`、`parsers.js`、`price-compare.user.js`、`README.md`
-   （想放範例資料也可以把 `dev` 資料夾一起拖進去）→ **Commit changes**
+   `index.html`、`app.js`、`parsers.js`、`price-compare.user.js`、`README.md`、`sample-items.json`（範例畫面用）
+   → **Commit changes**（`dev` 資料夾是開發工具，不用上傳）
 3. **Settings → Pages** → Source 選 **Deploy from a branch** → Branch 選 `main`、資料夾 `/ (root)` → **Save**
 4. 約 1 分鐘後網址就好了：**https://blank0304.github.io/price-compare/**
    把這個網址傳給朋友就完成了。
@@ -43,7 +43,7 @@
 打開網址，網頁上會直接顯示 3 個步驟：
 
 1. 安裝 Tampermonkey（Chrome / Edge / Firefox 都有）
-2. Chrome/Edge 要在 `chrome://extensions` → Tampermonkey「詳細資料」→ 打開 **允許使用者指令碼**
+2. Chrome/Edge 要在 `chrome://extensions` → Tampermonkey「詳細資料」→ 打開 **允許使用者指令碼**，然後**把瀏覽器整個關掉重開**（不重開常常不會生效）
 3. 點網頁上的「安裝連線元件」→ 按 **安裝**
 
 蝦皮要先在同一個瀏覽器登入過一次。
