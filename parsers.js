@@ -72,6 +72,10 @@ export function parseMomo(html) {
   if (!list) return { items: [], error: html.length < 2000 ? '回應異常' : null };
   const items = list.map(g => {
     const price = num(g.SALE_PRICE) ?? num(g.goodsPriceModel?.basePrice?.price) ?? num(g.goodsPrice);
+    const gTags = (g.goodsTag || []).map(t => t.content);
+    // 副標只留促銷字樣（最高折100、滿1099折200…），行銷文案和偏遠地區提醒不顯示
+    const sub = String(g.goodsSubName || '');
+    const promo = /折|免運|贈|送/.test(sub) && !/偏遠|不配/.test(sub) ? sub : '';
     return {
       platform: 'momo',
       id: g.goodsCode,
@@ -80,11 +84,13 @@ export function parseMomo(html) {
       origPrice: num(g.marketPriceModel?.basePrice?.price),
       url: `https://www.momoshop.com.tw/goods/GoodsDetail.jsp?i_code=${g.goodsCode}`,
       img: g.imgUrl || (g.imgUrlArray || [])[0] || '',
-      shop: 'momo 購物網',
+      // 有 shopName 的是「momo 店+」第三方賣家，出貨和運費跟 momo 自營不同
+      shop: g.shopName ? `${g.shopName}（momo 店+）` : 'momo 購物網',
       sold: g.totalSalesInfo?.text || '',
       rating: num(g.rating),
       ratingCount: num(g.ratingTimes),
-      tags: [g.goodsSubName, g.isSpeedArrive === 'true' ? '快速到貨' : ''].filter(Boolean),
+      tags: [gTags.includes('預') ? '預購' : '', ...(g.goodsActivityTag || []).map(t => t.content), promo,
+        g.isSpeedArrive === 'true' ? '快速到貨' : ''].filter(Boolean),
     };
   }).filter(i => i.price);
   return { items };
@@ -106,7 +112,7 @@ export function parsePchome(text) {
     sold: '',
     rating: num(p.ratingValue),
     ratingCount: num(p.reviewCount),
-    tags: [],
+    tags: [p.CouponActId?.length ? '可用折價券' : ''].filter(Boolean),
   })).filter(i => i.price);
   return { items, totalPage: j.TotalPage || 1 };
 }

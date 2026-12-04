@@ -94,6 +94,14 @@
   .qty.edited { border-style: solid; border-color: var(--accent); }
   .tag { display: inline-block; font-size: 11px; color: var(--muted); background: #f0f2f5; border-radius: 4px; padding: 0 5px; margin: 2px 3px 0 0; }
   .tag.w { color: var(--warn); background: var(--warn-soft); }
+  .tag.p { color: var(--accent); background: var(--accent-soft); }
+  .costbox { flex-basis: 100%; font-size: 13px; }
+  .costbox summary { cursor: pointer; font-weight: 600; }
+  .costtable { width: auto; margin-top: 6px; font-size: 13px; }
+  .costtable th { position: static; cursor: default; }
+  .costtable td, .costtable th { padding: 4px 8px; }
+  .costtable input { width: 76px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .susnote { font-size: 12px; color: var(--warn); background: var(--warn-soft); border-radius: 6px; padding: 4px 6px; }
   .sub2 { color: var(--muted); font-size: 12px; }
   .rank1 td { background: #f3fbf9; }
   .tablecard { overflow-x: auto; }
@@ -125,13 +133,14 @@
   <div id="results"></div>
 
   <footer>
-    <div>・價格是搜尋結果頁上顯示的價格，<b>不含運費、折價券、點數回饋</b>；結帳前請以賣場頁面為準。</div>
+    <div>・價格是搜尋結果頁上顯示的價格。在「💰 我的省錢設定」填運費和回饋，就會改用<b>到手價</b>比較；<b>折價券沒有算進去</b>，結帳前請以賣場頁面為準。</div>
+    <div>・價格比行情便宜一半以上、數量寫成範圍（例如 15~30 包）或蝦皮多規格的商品，會標 ⚠ 並先不選為最划算。</div>
     <div>・「數量」是從商品名稱自動推算的（例如「10抽x30包x4串」＝120包、1200抽），算錯時點一下數量就能修正。</div>
     <div>・蝦皮多規格商品顯示的是最便宜那個規格的價格，數量可能對不上，會標 ⚠。</div>
     <div>・蝦皮需要先在這個瀏覽器登入；酷澎和蝦皮偶爾會在背景開一個分頁讀資料，讀完會自動關掉。</div>
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=1.1.0"></script>
+<script type="module" src="./app.js?v=1.2.0"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny } from './parsers.js?v=1.1.0';
+import { PLATFORMS, parseQty, matchesAll, containsAny } from './parsers.js?v=1.2.0';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -15,8 +15,12 @@ const store = {
 };
 const settings = Object.assign({
   platforms: Object.fromEntries(P_KEYS.map(k => [k, true])),
-  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true,
+  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true, cost: {},
 }, store.get('settings', {}));
+// 我的省錢設定：各平台單買運費、滿多少免運、信用卡/點數回饋%（留空＝不算）
+settings.cost ||= {};
+P_KEYS.forEach(k => { settings.cost[k] = Object.assign({ fee: '', free: '', rebate: '' }, settings.cost[k]); });
+const useNet = () => P_KEYS.some(k => +settings.cost[k].fee > 0 || +settings.cost[k].rebate > 0);
 let overrides = store.get('overrides', {});
 let history = store.get('history', []);
 
@@ -162,7 +166,17 @@ function enrich(it) {
     else if (/^ml$/i.test(h.unit) && !q.totalMl) q.totalMl = total;
     else if (/^g$/i.test(h.unit) && !q.totalG) q.totalG = total;
   }
-  return { ...it, q, edited: !!ov };
+  const cost = costOf(it);
+  return { ...it, q, edited: !!ov, cost, pay: useNet() ? cost.net : it.price };
+}
+// 到手價＝售價＋運費（沒到免運門檻、商品也沒標免運時）−回饋
+function costOf(it) {
+  const c = settings.cost[it.platform] || {};
+  const fee = +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
+  const freeTag = (it.tags || []).some(t => /免運/.test(t));
+  const ship = fee && !freeTag && !(free && it.price >= free) ? fee : 0;
+  const back = Math.round(it.price * rebate) / 100;
+  return { ship, back, net: it.price + ship - back, gap: ship && free ? free - it.price : 0 };
 }
 function visibleItems() {
   const out = [];
@@ -190,19 +204,22 @@ function decideMetric(items) {
         : share(i => i.q.totalG) >= 0.5 ? 'g'
           : share(i => i.q.unit === domUnit) >= 0.4 && domUnit !== '件' ? 'unit' : 'price';
   }
-  const label = { sheets: '每100抽', unit: `每${domUnit}`, ml: '每100ml', g: '每100g', price: '售價' }[m];
+  const label = { sheets: '每100抽', unit: `每${domUnit}`, ml: '每100ml', g: '每100g', price: useNet() ? '到手價' : '售價' }[m];
+  // i.pay：有填省錢設定時是到手價，否則是售價
   const value = i => {
     switch (m) {
-      case 'sheets': return i.q.totalSheets ? i.price / i.q.totalSheets * 100 : null;
-      case 'ml': return i.q.totalMl ? i.price / i.q.totalMl * 100 : null;
-      case 'g': return i.q.totalG ? i.price / i.q.totalG * 100 : null;
-      case 'unit': return i.q.unit === domUnit ? i.price / i.q.count : null;
-      default: return i.price;
+      case 'sheets': return i.q.totalSheets ? i.pay / i.q.totalSheets * 100 : null;
+      case 'ml': return i.q.totalMl ? i.pay / i.q.totalMl * 100 : null;
+      case 'g': return i.q.totalG ? i.pay / i.q.totalG * 100 : null;
+      case 'unit': return i.q.unit === domUnit ? i.pay / i.q.count : null;
+      default: return i.pay;
     }
   };
   const digits = m === 'price' ? 0 : m === 'unit' ? 2 : 1;
   return { m, label, value, digits, domUnit };
 }
+// 標籤顏色：預購＝橘色提醒，折扣/免運/折價券＝綠色
+const tagCls = t => /預購/.test(t) ? 'w' : /折|免運|贈|送/.test(t) ? 'p' : '';
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
 // ---------- 畫面 ----------
@@ -215,8 +232,22 @@ function renderControls() {
     <label class="inline">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="例如：濕紙巾 紙手帕" size="16"></label>
     <label class="inline">比較基準 <select id="metric">
       ${[['auto', '自動判斷'], ['sheets', '每100抽（面紙）'], ['unit', '每單位（包/瓶/個…）'], ['ml', '每100ml'], ['g', '每100g'], ['price', '只看售價']].map(([v, t]) => `<option value="${v}" ${settings.metric === v ? 'selected' : ''}>${t}</option>`).join('')}
-    </select></label>`;
+    </select></label>
+    <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span></summary>
+      <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
+      <table class="costtable"><thead><tr><th>平台</th><th>單買運費</th><th>滿多少免運</th><th>信用卡／點數回饋</th></tr></thead><tbody>
+      ${P_KEYS.map(k => `<tr><td>${esc(PLATFORMS[k].name)}</td>
+        <td>$ <input type="number" min="0" data-cost="${k}" data-f="fee" value="${esc(settings.cost[k].fee)}" placeholder="例如 60"></td>
+        <td>$ <input type="number" min="0" data-cost="${k}" data-f="free" value="${esc(settings.cost[k].free)}" placeholder="例如 490"></td>
+        <td><input type="number" min="0" max="100" step="0.1" data-cost="${k}" data-f="rebate" value="${esc(settings.cost[k].rebate)}" placeholder="例如 3"> %</td></tr>`).join('')}
+      </tbody></table>
+    </details>`;
   const save = () => { store.set('settings', settings); render(); };
+  $('#controls').querySelectorAll('[data-cost]').forEach(inp => inp.addEventListener('input', () => {
+    settings.cost[inp.dataset.cost][inp.dataset.f] = inp.value;
+    $('#costOn').textContent = useNet() ? '・已啟用' : '';
+    save();
+  }));
   $('#controls').querySelectorAll('[data-plat]').forEach(cb => cb.addEventListener('change', () => {
     settings.platforms[cb.dataset.plat] = cb.checked; save();
     if (cb.checked && state.kw && state.res[cb.dataset.plat].status !== 'ok') runPlatform(cb.dataset.plat, state.kw, state.token);
@@ -253,6 +284,15 @@ function render() {
   const items = visibleItems();
   const M = decideMetric(items);
   items.forEach(i => { i.mv = M.value(i); });
+  const net = useNet();
+  // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
+  // 手動修正過數量的視為已確認
+  const withMv = items.filter(i => i.mv != null);
+  const medAll = withMv.length >= 5 ? median(withMv.map(i => i.mv)) : null;
+  items.forEach(i => {
+    i.odd = !i.edited && !!medAll && i.mv != null && i.mv < medAll * 0.5;
+    i.sus = !i.edited && (i.odd || i.q.uncertain || !!i.priceRange);
+  });
 
   // 狀態列
   const statusHtml = `<div class="status">${P_KEYS.map(k => {
@@ -268,11 +308,16 @@ function render() {
 
   // 各平台最划算
   const byPlat = {};
-  P_KEYS.forEach(k => { byPlat[k] = items.filter(i => i.platform === k && i.mv != null).sort((a, b) => a.mv - b.mv); });
+  P_KEYS.forEach(k => {
+    const all = items.filter(i => i.platform === k && i.mv != null).sort((a, b) => a.mv - b.mv);
+    const clean = all.filter(i => !i.sus);
+    byPlat[k] = clean.length ? clean : all; // 整個平台都可疑時才退而求其次，卡片會標 ⚠
+  });
   const bests = P_KEYS.filter(k => settings.platforms[k] && byPlat[k].length).map(k => byPlat[k][0]);
   const winner = bests.reduce((a, b) => (!a || b.mv < a.mv ? b : a), null);
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
-  const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
+  const costNote = i => [i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : ''].filter(Boolean);
+  const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
       const p = PLATFORMS[k], b = byPlat[k][0], r = state.res[k];
       if (!b) return `<div class="card bc empty" style="--pc:${p.color}"><span class="plat">${esc(p.name)}</span>${r.status === 'loading' ? '<span><span class="spin"></span>搜尋中…</span>' : '沒有可比較的商品'}</div>`;
@@ -283,7 +328,9 @@ function render() {
         <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
         <div class="name" title="${esc(b.name)}">${esc(b.name)}</div>
         <div class="metric">${fmtM(b.mv)} <small>${M.m === 'price' ? '' : esc(M.label)}</small></div>
-        <div class="price">售價 ${money(b.price)}${b.origPrice && b.origPrice > b.price ? ` <s>${money(b.origPrice)}</s>` : ''}・${esc(b.q.label)}${b.priceRange ? ' ⚠多規格' : ''}<br>${esc(b.shop)}</div>
+        <div class="price">售價 ${money(b.price)}${b.origPrice && b.origPrice > b.price ? ` <s>${money(b.origPrice)}</s>` : ''}・${esc(b.q.label)}${b.priceRange ? ' ⚠多規格' : ''}
+          ${net ? `<br><b>到手 ${money(b.cost.net)}</b>${costNote(b).length ? `（${costNote(b).join('・')}）` : ''}` : ''}<br>${esc(b.shop)}</div>
+        ${b.sus ? '<div class="susnote">⚠ 這個平台找不到數量確定的商品，數量或價格請點進去確認</div>' : ''}
         <a class="go" href="${esc(b.url)}" target="_blank" rel="noopener">前往賣場</a>
         ${runners.length ? `<div class="runner">其次：${runners.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}">${fmtM(x.mv)}・${esc(x.name)}</a>`).join('')}</div>` : ''}
       </div>`;
@@ -304,8 +351,9 @@ function render() {
     }
     const unconv = items.filter(i => i.mv == null).length;
     if (unconv) facts.push(`有 ${unconv} 筆商品名稱看不出數量，沒有列入比較（列在表格最下面，可以手動填數量）。`);
-    const warn = items.filter(i => i.priceRange).length;
-    if (warn) facts.push(`${warn} 筆蝦皮商品有多種規格，價格是最便宜規格的價格，請點進去確認。`);
+    const sus = items.filter(i => i.sus && i.mv != null).length;
+    if (sus) facts.push(`有 ${sus} 筆價格比行情便宜一半以上、數量寫成範圍，或是蝦皮多規格，<b>先不選為最划算</b>（表格裡標 ⚠；確認後點數量修正，就會列入比較）。`);
+    if (net) facts.push('已把你填的運費和回饋算進去（到手價）；折價券沒有算。');
     analysisHtml = `<h2 class="sec">價格分析</h2>
     <div class="analysis">
       <div class="card"><h3>${esc(M.label)}：最低 vs 中位數</h3>
@@ -324,6 +372,7 @@ function render() {
   const sorters = {
     metric: (a, b) => (a.mv ?? Infinity) - (b.mv ?? Infinity),
     price: (a, b) => a.price - b.price,
+    pay: (a, b) => a.pay - b.pay,
     rating: (a, b) => (b.ratingCount || 0) - (a.ratingCount || 0),
   };
   viewItems.sort((a, b) => state.sortDir * sorters[state.sortBy](a, b));
@@ -332,7 +381,7 @@ function render() {
   const tableHtml = items.length ? `<h2 class="sec">全部結果 <small>${items.length} 筆・點欄位標題可排序・點數量可修正</small></h2>
     <div class="tabs">${['all', ...P_KEYS.filter(k => settings.platforms[k])].map(v => `<button type="button" data-view="${v}" class="${state.view === v ? 'on' : ''}">${v === 'all' ? '全部' : esc(PLATFORMS[v].name)} (${v === 'all' ? items.length : items.filter(i => i.platform === v).length})</button>`).join('')}</div>
     <div class="card tablecard"><table>
-      <thead><tr><th>平台</th><th>商品</th><th>數量</th><th class="num" data-sort="price">售價${arrow('price')}</th><th class="num" data-sort="metric">${esc(M.label)}${arrow('metric')}</th><th class="num" data-sort="rating">評價${arrow('rating')}</th></tr></thead>
+      <thead><tr><th>平台</th><th>商品</th><th>數量</th><th class="num" data-sort="price">售價${arrow('price')}</th>${net ? `<th class="num" data-sort="pay">到手價${arrow('pay')}</th>` : ''}<th class="num" data-sort="metric">${esc(M.label)}${arrow('metric')}</th><th class="num" data-sort="rating">評價${arrow('rating')}</th></tr></thead>
       <tbody>${shownItems.map((i, idx) => {
         const p = PLATFORMS[i.platform];
         return `<tr class="${idx === 0 && state.sortBy === 'metric' && state.sortDir > 0 && i.mv != null ? 'rank1' : ''}">
@@ -340,9 +389,10 @@ function render() {
           <td class="prod"><img src="${esc(i.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"><div>
             <a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.name)}</a>
             <div class="sub2">${esc(i.shop)}${i.sold ? '・' + esc(i.sold) : ''}</div>
-            <div>${(i.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${i.priceRange ? '<span class="tag w">⚠ 多規格，顯示最低價</span>' : ''}</div></div></td>
+            <div>${(i.tags || []).map(t => `<span class="tag ${tagCls(t)}">${esc(t)}</span>`).join('')}${i.priceRange ? '<span class="tag w">⚠ 多規格，顯示最低價</span>' : ''}${i.odd ? '<span class="tag w">⚠ 比行情便宜一半以上，請確認數量</span>' : ''}</div></div></td>
           <td><button type="button" class="qty ${i.q.uncertain || i.priceRange ? 'warn' : ''} ${i.edited ? 'edited' : ''}" data-key="${esc(itemKey(i))}" data-label="${esc(i.q.label)}" title="點一下修正數量">${esc(i.q.label)}${i.q.uncertain ? ' ?' : ''}</button></td>
           <td class="num">${money(i.price)}${i.origPrice && i.origPrice > i.price ? `<div class="sub2"><s>${money(i.origPrice)}</s></div>` : ''}</td>
+          ${net ? `<td class="num">${money(i.cost.net)}<div class="sub2">${costNote(i).join('<br>')}</div></td>` : ''}
           <td class="num"><b>${fmtM(i.mv)}</b></td>
           <td class="num">${i.rating ? '★' + i.rating : ''}${i.ratingCount ? `<div class="sub2">${i.ratingCount.toLocaleString()} 則</div>` : ''}</td>
         </tr>`;
