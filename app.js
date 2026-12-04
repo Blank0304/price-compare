@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny } from './parsers.js?v=1.2.0';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.2.1';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -157,7 +157,9 @@ async function search(kw) {
 const itemKey = it => it.platform + ':' + it.id;
 function enrich(it) {
   const ov = overrides[itemKey(it)];
-  const q = parseQty(ov || it.name);
+  // PChome 多規格同價：用範圍裡最多的數量算（例如 15~30包 → 30包）
+  const q = parseQty(ov || (it.rangeMax ? useRangeMax(it.name) : it.name));
+  if (!ov && it.rangeMax) q.label += '（選最多的規格）';
   // 酷澎會自己標「$1.93/10張」，名稱看不出抽數時用它反推
   const h = it.unitHint;
   if (!ov && h && h.price && it.price) {

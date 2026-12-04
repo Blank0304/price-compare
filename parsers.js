@@ -100,7 +100,10 @@ export function parseMomo(html) {
 export function parsePchome(text) {
   let j;
   try { j = JSON.parse(text); } catch { return { items: [], error: 'PChome 回應不是 JSON' }; }
+  // PChome 同一個商品頁的各規格是同一個價格（例如「10抽x15~30包」的 30包和15包都賣 $89），
+  // 所以名稱寫成範圍時，用最多的那個數量來算（rangeMax），並提醒下單選數量最多的規格
   const items = (j.Prods || []).map(p => ({
+    rangeMax: hasRange(toHalf(p.Name || '')),
     platform: 'pchome',
     id: p.Id,
     name: p.Name,
@@ -112,7 +115,7 @@ export function parsePchome(text) {
     sold: '',
     rating: num(p.ratingValue),
     ratingCount: num(p.reviewCount),
-    tags: [p.CouponActId?.length ? '可用折價券' : ''].filter(Boolean),
+    tags: [p.CouponActId?.length ? '可用折價券' : '', hasRange(toHalf(p.Name || '')) ? '多規格同價，下單請選數量最多的' : ''].filter(Boolean),
   })).filter(i => i.price);
   return { items, totalPage: j.TotalPage || 1 };
 }
@@ -236,6 +239,12 @@ const COUNT_UNITS = ['包', '串', '袋', '入', '組', '盒', '箱', '件', '�
 const SHEET_UNITS = ['抽', '張'];
 const VOL = { ml: 1, ML: 1, mL: 1, Ml: 1, 毫升: 1, l: 1000, L: 1000, 公升: 1000 };
 const WGT = { g: 1, G: 1, 克: 1, 公克: 1, kg: 1000, KG: 1000, Kg: 1000, 公斤: 1000 };
+
+// 數量範圍，例如「15~30包」
+const RANGE_RE = /(\d+(?:\.\d+)?)\s*[~～]\s*(\d+(?:\.\d+)?)(?=\s*[包抽張入串袋盒組片])/g;
+// 把範圍換成較大的數字：「10抽x15~30包」→「10抽x30包」
+const hasRange = s => new RegExp(RANGE_RE.source).test(s);
+export function useRangeMax(name) { return toHalf(String(name || '')).replace(RANGE_RE, '$2'); }
 
 function toHalf(s) {
   return s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' ');
