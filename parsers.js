@@ -287,13 +287,25 @@ export function parseQty(name) {
 }
 
 // 關鍵字是否都出現在標題（不分大小寫、全半形）
-// 標題要包含所有關鍵字。很長的中文詞（5 字以上，例如「隱形眼鏡保養液」）賣家常只寫後半段（「保養液」），
-// 所以標題有最後 3 個字也算符合
-export function matchesAll(name, kw) {
+// 品牌中英文對照：關鍵字打其中一個，標題寫另一個也算符合（全部小寫；只放確定是同一個品牌的）
+const BRAND_ALIASES = [
+  ['舒潔', 'kleenex'], ['美若康', 'miacare'], ['博士倫', 'bausch'], ['愛爾康', 'alcon'], ['海昌', 'hydron'],
+  ['嬌生', 'johnson'], ['好奇', 'huggies'], ['幫寶適', 'pampers'], ['滿意寶寶', 'mamypoko'], ['妙而舒', 'merries'],
+  ['舒適', 'schick'], ['吉列', 'gillette'], ['高露潔', 'colgate'], ['黑人', 'darlie'], ['舒酸定', 'sensodyne'],
+  ['歐樂b', 'oral-b', 'oral b'], ['飛利浦', 'philips'], ['潘婷', 'pantene'], ['多芬', 'dove'], ['妮維雅', 'nivea'],
+  ['舒特膚', 'cetaphil'], ['理膚寶水', 'la roche'], ['貝膚黛瑪', 'bioderma'], ['雀巢', 'nestle', 'nestlé'],
+  ['桂格', 'quaker'], ['三得利', 'suntory'], ['星巴克', 'starbucks'], ['戴森', 'dyson'], ['國際牌', 'panasonic'],
+  ['日立', 'hitachi'], ['象印', 'zojirushi'], ['虎牌', 'tiger'], ['樂扣樂扣', 'lock&lock', 'locknlock'],
+];
+const aliasesOf = t => BRAND_ALIASES.find(g => g.includes(t)) || [t];
+// 標題缺了哪些關鍵字（空陣列＝都有）
+// 很長的中文詞（5 字以上，例如「隱形眼鏡保養液」）賣家常只寫後半段（「保養液」），所以標題有最後 3 個字也算符合
+export function missingWords(name, kw) {
   const n = toHalf(name).toLowerCase();
-  return toHalf(kw).toLowerCase().split(/\s+/).filter(Boolean).every(t =>
-    n.includes(t) || (/^[一-鿿]{5,}$/.test(t) && n.includes(t.slice(-3))));
+  return toHalf(kw).toLowerCase().split(/\s+/).filter(Boolean).filter(t => !(
+    aliasesOf(t).some(a => n.includes(a)) || (/^[一-鿿]{5,}$/.test(t) && n.includes(t.slice(-3)))));
 }
+export function matchesAll(name, kw) { return !missingWords(name, kw).length; }
 export function containsAny(name, words) {
   const n = toHalf(name).toLowerCase();
   return toHalf(words || '').toLowerCase().split(/[\s,，]+/).filter(Boolean).some(t => n.includes(t));

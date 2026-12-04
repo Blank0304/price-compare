@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.5.1';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax } from './parsers.js?v=1.6.0';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -36,7 +36,7 @@ let history = store.get('history', []);
 const state = {
   kw: '', token: 0,
   res: Object.fromEntries(P_KEYS.map(k => [k, { status: 'idle', items: [], msg: '' }])),
-  view: 'all', sortBy: 'metric', sortDir: 1, limit: 60,
+  view: 'all', sortBy: 'metric', sortDir: 1, limit: 60, filteredOpen: null,
 };
 
 // ---------- 和 Tampermonkey 連線元件溝通 ----------
@@ -159,7 +159,7 @@ async function loadMock() { return mockCache ||= await (await fetch('./sample-it
 async function search(kw) {
   kw = kw.trim();
   if (!kw) return;
-  state.kw = kw; state.token++; state.limit = 60; state.view = 'all';
+  state.kw = kw; state.token++; state.limit = 60; state.view = 'all'; state.filteredOpen = null;
   history = [kw, ...history.filter(h => h !== kw)].slice(0, 8); store.set('history', history); renderHistory();
   const url = new URL(location.href); url.searchParams.set('q', kw); window.history.replaceState(null, '', url);
   if (!MOCK && !(await waitForBridge())) { renderBanner(); render(); return; }
@@ -212,16 +212,23 @@ function excludedCount(resMap = state.res, kw = state.kw) {
   return P_KEYS.filter(k => settings.platforms[k]).reduce((n, k) => n + (resMap[k]?.items || [])
     .filter(it => (!settings.strict || matchesAll(it.name, kw)) && containsAny(it.name, settings.exclude)).length, 0);
 }
+// 為什麼這筆沒列入（null＝有列入）
+function filterReason(it, kw) {
+  if (settings.strict) {
+    const miss = missingWords(it.name, kw);
+    if (miss.length) return `標題沒有「${miss.join('、')}」`;
+  }
+  if (settings.exclude && containsAny(it.name, settings.exclude)) {
+    return `含排除字「${exWords().filter(w => containsAny(it.name, w)).join('、')}」`;
+  }
+  if (settings.hideAds && it.tags?.includes('廣告')) return '廣告（有勾「隱藏廣告」）';
+  return null;
+}
 function visibleItems(resMap = state.res, kw = state.kw) {
   const out = [];
   for (const k of P_KEYS) {
     if (!settings.platforms[k]) continue;
-    for (const it of resMap[k]?.items || []) {
-      if (settings.strict && !matchesAll(it.name, kw)) continue;
-      if (settings.exclude && containsAny(it.name, settings.exclude)) continue;
-      if (settings.hideAds && it.tags?.includes('廣告')) continue;
-      out.push(enrich(it));
-    }
+    for (const it of resMap[k]?.items || []) if (!filterReason(it, kw)) out.push(enrich(it));
   }
   return out;
 }
@@ -498,10 +505,21 @@ function render() {
     const shown = items.filter(i => i.platform === k).length;
     return `<div class="card st ${r.status === 'err' ? 'err' : ''}" style="--pc:${p.color}">
       <b>${r.status === 'loading' ? '<span class="spin"></span>' : ''}${esc(p.name)}</b>
-      <span class="msg">${esc(r.msg)}${r.status === 'ok' && r.items.length && shown !== r.items.length ? `，符合條件 ${shown} 筆` : ''}${r.status === 'ok' && r.items.length && !shown && settings.strict && r.items.every(it => !matchesAll(it.name, state.kw)) ? '<br><span class="sub2">都被「標題要包含所有關鍵字」擋掉了，可以取消勾選，或把關鍵字拆短一點（例如「美若康 保養液」）</span>' : ''}${extra}</span>
+      <span class="msg">${esc(r.msg)}${r.status === 'ok' && r.items.length && shown !== r.items.length ? `，符合條件 ${shown} 筆 <button class="link" data-filtered="${k}">${state.filteredOpen === k ? '收起' : `看被濾掉的 ${r.items.length - shown} 筆`}</button>` : ''}${r.status === 'ok' && r.items.length && !shown && settings.strict && r.items.every(it => !matchesAll(it.name, state.kw)) ? '<br><span class="sub2">都被「標題要包含所有關鍵字」擋掉了，可以取消勾選，或把關鍵字拆短一點（例如「美若康 保養液」）</span>' : ''}${extra}</span>
       ${r.status !== 'off' ? `<a class="sub2" href="${esc(p.searchPage(state.kw, settings))}" target="_blank" rel="noopener">開原始搜尋頁 ↗</a>` : ''}
     </div>`;
   }).join('')}</div>`;
+
+  // 被濾掉的商品（點狀態列的「看被濾掉的 N 筆」）
+  let filteredHtml = '';
+  const fk = state.filteredOpen;
+  if (fk && settings.platforms[fk]) {
+    const list = (state.res[fk].items || []).map(it => ({ it, why: filterReason(it, state.kw) })).filter(x => x.why);
+    if (list.length) filteredHtml = `<div class="card filtered"><h3>${esc(PLATFORMS[fk].name)} 被濾掉的 ${list.length} 筆 <button class="link" data-filtered="${fk}">收起</button></h3>
+      <div class="sub2">這些有搜到，但不符合上面的條件，所以沒有拿來比價。如果裡面有你要的，可以取消勾選「標題要包含所有關鍵字」、調整排除字，或換個關鍵字。</div>
+      <ul>${list.slice(0, 40).map(({ it, why }) => `<li><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.name)}</a> <span class="price">${money(it.price)}</span> <span class="why">${esc(why)}</span></li>`).join('')}</ul>
+      ${list.length > 40 ? `<div class="sub2">只列前 40 筆</div>` : ''}</div>`;
+  }
 
   // 各平台最划算
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
@@ -633,10 +651,13 @@ function render() {
     ? `★ 已在追蹤清單${w.target != null ? `（目標 ${esc(M.label)} ${money(w.target, M.digits)}）` : ''} <button class="link" id="wEdit">改目標價</button>`
     : `<button type="button" id="wAdd">⭐ 追蹤「${esc(state.kw)}」的價格</button> <span class="sub2">之後每天打開網頁會自動檢查，降到目標價會標出來</span>`}</div>` : '';
 
-  el.innerHTML = statusHtml + watchBtn + bestHtml + analysisHtml + specHtml + tableHtml;
+  el.innerHTML = statusHtml + filteredHtml + watchBtn + bestHtml + analysisHtml + specHtml + tableHtml;
   $('#wAdd')?.addEventListener('click', () => editWatch(state.kw, M.label));
   $('#wEdit')?.addEventListener('click', () => editWatch(state.kw, M.label));
 
+  el.querySelectorAll('[data-filtered]').forEach(b => b.addEventListener('click', () => {
+    state.filteredOpen = state.filteredOpen === b.dataset.filtered ? null : b.dataset.filtered; render();
+  }));
   el.querySelectorAll('[data-retry]').forEach(b => b.addEventListener('click', () => runPlatform(b.dataset.retry, state.kw, state.token)));
   el.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.view; state.limit = 60; render(); }));
   el.querySelectorAll('[data-sort]').forEach(th => th.addEventListener('click', () => {
@@ -656,6 +677,14 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '1.6.0', d: '2026-12-04', items: [
+    { t: '品牌中英文都認得',
+      how: '不用做任何事。關鍵字打「美若康」，標題只寫「Miacare」的也會列入；打「Kleenex」也找得到只寫「舒潔」的。目前內建三十幾個常見品牌（舒潔、美若康、博士倫、愛爾康、幫寶適、好奇、高露潔、飛利浦、雀巢、桂格、戴森、象印…）。',
+      why: '有勾「標題要包含所有關鍵字」時，賣家只寫英文或只寫中文品牌名的商品會被濾掉，看起來像那個平台沒賣。' },
+    { t: '可以看被濾掉的商品',
+      how: '搜尋後，上面各平台的狀態寫「找到 7 筆，符合條件 0 筆」時，旁邊有「看被濾掉的 7 筆」，點下去會列出每一筆和被濾掉的原因（例如：標題沒有「保養液」、含排除字「隨身」、廣告）。點商品名稱可以直接去賣場看。',
+      why: '之前只看到「符合條件 0 筆」，不知道是平台真的沒賣，還是關鍵字太嚴被濾掉。現在一看就知道要不要換個關鍵字或取消勾選。' },
+  ] },
   { v: '1.5.1', d: '2026-12-04', items: ['修正：關鍵字打長詞（例如「隱形眼鏡保養液」）時，標題只寫「保養液」的商品會被濾掉，蝦皮常因此顯示 0 筆。現在長詞只要標題有最後三個字就算符合；某平台全部被濾掉時也會提示原因。'] },
   { v: '1.5.0', d: '2026-12-04', items: [
     { t: '湊免運試算',
