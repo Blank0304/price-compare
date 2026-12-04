@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.3.0';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.3.1';
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -911,7 +911,7 @@ function render() {
         ${b.sus ? '<div class="susnote">⚠ 這個平台找不到數量確定的商品，數量或價格請點進去確認</div>' : ''}
         <a class="go" href="${esc(b.url)}" target="_blank" rel="noopener">前往賣場</a>
         <div class="buyrow">${buyBtn(b)}</div>
-        ${runners.length ? `<div class="runner">其次：${runners.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}">${fmtM(x.mv)}・${esc(x.name)}</a>`).join('')}</div>` : ''}
+        <div class="runner">${runners.length ? `<div class="rtitle">這家的第 2、3 便宜</div>${runners.map((x, n) => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}"><span class="rk">第${n + 2}</span><b>${fmtM(x.mv)}</b><span class="rn">${esc(x.name)}</span></a>`).join('')}` : '<div class="rtitle">這家只有這一件可以比</div>'}</div>
       </div>`;
     }).join('')}</div>`;
 
@@ -1061,6 +1061,7 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.3.1', d: '2026-12-05', items: ['「各平台最划算」每張卡片的「前往賣場」按鈕高度對齊；卡片下面原本的「其次」改成「這家的第 2、3 便宜」，每行標「第2」「第3」，意思是同一個平台裡第二、第三划算的商品，可以當備選。'] },
   { v: '2.3.0', d: '2026-12-05', items: [
     { t: '新外觀：溫馨可愛風 🐷',
       how: '不用做任何事。網頁換成奶油色底、珊瑚橘按鈕，最便宜的格子是薄荷綠，全場最划算有 👑 金框。搜尋框下面的設定分成「🛍️ 要比的平台」「🔍 篩選」「🚫 不要的字」三列，每個結果區塊前面都有小圖示。還沒搜尋時，可以直接點下面的範例試試看。',

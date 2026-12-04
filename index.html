@@ -264,14 +264,23 @@
   .bc { border-top: 0; padding: 14px; gap: 7px; overflow: hidden; }
   .bc::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px; background: var(--pc); opacity: .85; }
   .bc .plat { font-size: 14.5px; margin-top: 2px; }
-  .bc.win { outline: 0; border: 2px solid var(--sun); box-shadow: 0 0 0 4px #fff3cf, var(--shadow); background: linear-gradient(180deg, #fffaf0, #fff 120px); }
+  .bc.win { outline: 0; border-color: var(--sun); box-shadow: 0 0 0 2px var(--sun), 0 0 0 6px #fff3cf, var(--shadow); background: linear-gradient(180deg, #fffaf0, #fff 120px); }
   .bc .ribbon { top: 12px; right: 12px; background: linear-gradient(180deg, #ffd978, #ffc24a); color: #6b4a00; box-shadow: 0 2px 0 #e0a52b; }
   .bc img { height: 160px; border-radius: 14px; background: #fff9f4; }
   .bc .name { font-size: 13.5px; }
   .bc .metric { font-size: 26px; color: var(--ink); letter-spacing: .5px; }
   .bc .go { border-radius: 999px; padding: 9px; box-shadow: 0 3px 0 color-mix(in srgb, var(--pc) 70%, black); }
   .bc.empty { min-height: 200px; background: repeating-linear-gradient(45deg, #fffaf6, #fffaf6 10px, #fff 10px, #fff 20px); }
-  .runner { border-top: 1.5px dashed var(--line); }
+  /* 卡片底部固定高度：「前往賣場」按鈕在每張卡片都對齊 */
+  .bc .go { margin-top: auto; }
+  .buyrow { height: 26px; }
+  .runner { border-top: 1.5px dashed var(--line); height: 72px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; }
+  .runner .rtitle { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+  .runner a { display: flex; gap: 6px; align-items: baseline; }
+  .runner .rk { flex: none; font-size: 10.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0 6px; }
+  .runner b { flex: none; color: var(--ink); font-weight: 700; }
+  .runner .rn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bc .price { min-height: 4.8em; }
 
   /* 分析、表格 */
   .analysis .card { padding: 18px; }
@@ -356,6 +365,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.3.0"></script>
+<script type="module" src="./app.js?v=2.3.1"></script>
 </body>
 </html>
