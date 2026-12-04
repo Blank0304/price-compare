@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.3.0';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.3.1';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -593,6 +593,7 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '1.3.1', d: '2026-12-04', items: ['更新後第一次打開時，會依你原本用的版本，把中間所有版本的更新內容一次列出來，不會只看到最新一版。'] },
   { v: '1.3.0', d: '2026-12-04', items: [
     { t: '同規格比價表',
       how: '搜尋後往下捲，「價格分析」下面有一張表，把同樣份量（例如「每包10抽 × 120包」）在各平台的最低價排成一列，綠色是最便宜的，最後一欄是價差。',
@@ -628,12 +629,23 @@ function renderVersion() {
   $('#showLog').addEventListener('click', () => { const c = $('#changelog'); c.hidden = !c.hidden; });
 }
 // 朋友更新後第一次打開：顯示這次更新了什麼
+// 1.3.0 以前沒有記錄版本，從瀏覽器裡留下的設定推算：
+//  設定裡有「省錢設定」→ 用過 1.2.x；有「蝦皮只看商城」→ 用過 1.1.0；只有搜尋紀錄 → 1.0.0
+//  推算不準時寧可多列幾版，也不要漏掉
+function guessOldVersion() {
+  const raw = localStorage.getItem('pc_settings');
+  let s = {}; try { s = JSON.parse(raw) || {}; } catch { /* ignore */ }
+  if (s.cost) return '1.2.0';
+  if ('shopeeMall' in s) return '1.1.0';
+  if (raw || history.length || localStorage.getItem('pc_overrides')) return '1.0.0';
+  return null; // 第一次來的新朋友
+}
 function renderWhatsNew() {
-  // 以前用過（有搜尋紀錄或設定）但沒有記錄看過哪一版的，當作上一版 1.2.1
-  const seen = store.get('seenVersion', null) || (history.length || localStorage.getItem('pc_settings') ? '1.2.1' : APP_VERSION);
+  // seenVersion 只有按「知道了」才會更新，所以跳過好幾版的朋友會看到中間全部的更新
+  const seen = store.get('seenVersion', null) || guessOldVersion() || APP_VERSION;
   const fresh = CHANGELOG.filter(c => newer(c.v, seen));
   if (!fresh.length) { store.set('seenVersion', APP_VERSION); $('#whatsnew').innerHTML = ''; return; }
-  $('#whatsnew').innerHTML = `<div class="banner ok whatsnew"><h2>🆕 已更新到 ${APP_VERSION}，這次新增：</h2>${logHtml(fresh)}
+  $('#whatsnew').innerHTML = `<div class="banner ok whatsnew"><h2>🆕 已從 ${esc(seen)} 更新到 ${APP_VERSION}，這段期間新增了：</h2>${logHtml(fresh)}
     <button type="button" id="seenOk">知道了</button></div>`;
   $('#seenOk').addEventListener('click', () => { store.set('seenVersion', APP_VERSION); $('#whatsnew').innerHTML = ''; });
 }
