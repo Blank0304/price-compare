@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.3.1';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.4.0';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -20,6 +20,13 @@ const settings = Object.assign({
 // 我的省錢設定：各平台單買運費、滿多少免運、信用卡/點數回饋%（留空＝不算）
 settings.cost ||= {};
 P_KEYS.forEach(k => { settings.cost[k] = Object.assign({ fee: '', free: '', rebate: '' }, settings.cost[k]); });
+// 「一鍵填入」的建議值：超商取貨、非付費會員（2026/12 查證；平台常改，要定期更新）
+//  momo 超取滿290免運，未滿約$45–60（取60）；PChome 超取滿350免運，未滿$55（顧客中心）；
+//  酷澎 火箭速配非WOW會員滿490免運，未滿$60；蝦皮 全站大免運店取滿199，未滿約$45–60（取60）
+const COST_PRESET = { checked: '2026/12', values: {
+  momo: { fee: '60', free: '290' }, pchome: { fee: '55', free: '350' },
+  coupang: { fee: '60', free: '490' }, shopee: { fee: '60', free: '199' },
+} };
 const useNet = () => P_KEYS.some(k => +settings.cost[k].fee > 0 || +settings.cost[k].rebate > 0);
 let overrides = store.get('overrides', {});
 let history = store.get('history', []);
@@ -390,6 +397,9 @@ function renderControls() {
     </select></label>
     <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span></summary>
       <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
+      <div class="presetbar"><button type="button" id="costPreset">一鍵填入建議運費（超商取貨）</button>
+        <button type="button" class="link" id="costClear">清空運費</button>
+        <span class="sub2">建議值是 ${COST_PRESET.checked} 查的各平台一般規則（非付費會員），只會填運費和門檻，不會動你的回饋 %。酷澎 WOW 會員請把酷澎運費改成 0；有免運券或活動時以結帳頁為準。</span></div>
       <table class="costtable"><thead><tr><th>平台</th><th>單買運費</th><th>滿多少免運</th><th>信用卡／點數回饋</th></tr></thead><tbody>
       ${P_KEYS.map(k => `<tr><td>${esc(PLATFORMS[k].name)}</td>
         <td>$ <input type="number" min="0" data-cost="${k}" data-f="fee" value="${esc(settings.cost[k].fee)}" placeholder="例如 60"></td>
@@ -398,6 +408,13 @@ function renderControls() {
       </tbody></table>
     </details>`;
   const save = () => { store.set('settings', settings); render(); };
+  const fillCost = vals => {
+    P_KEYS.forEach(k => Object.assign(settings.cost[k], vals(k)));
+    store.set('settings', settings);
+    renderControls(); $('#controls .costbox').open = true; render();
+  };
+  $('#costPreset').addEventListener('click', () => fillCost(k => COST_PRESET.values[k] || {}));
+  $('#costClear').addEventListener('click', () => fillCost(() => ({ fee: '', free: '' })));
   $('#controls').querySelectorAll('[data-cost]').forEach(inp => inp.addEventListener('input', () => {
     settings.cost[inp.dataset.cost][inp.dataset.f] = inp.value;
     $('#costOn').textContent = useNet() ? '・已啟用' : '';
@@ -593,6 +610,11 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '1.4.0', d: '2026-12-04', items: [
+    { t: '省錢設定可以一鍵填入建議運費',
+      how: '點搜尋框下面的「💰 我的省錢設定」→ 按「一鍵填入建議運費（超商取貨）」，會自動填好四個平台的運費和免運門檻（momo 滿$290、PChome 滿$350、酷澎 滿$490、蝦皮 滿$199）。填好後還是可以自己改；酷澎 WOW 會員請把酷澎運費改成 0。不想算運費就按「清空運費」。',
+      why: '之前要自己查每個平台的運費規則才能算到手價，很麻煩。建議值是查證過的一般規則，不會動你填的信用卡回饋 %。' },
+  ] },
   { v: '1.3.1', d: '2026-12-04', items: ['更新後第一次打開時，會依你原本用的版本，把中間所有版本的更新內容一次列出來，不會只看到最新一版。'] },
   { v: '1.3.0', d: '2026-12-04', items: [
     { t: '同規格比價表',
