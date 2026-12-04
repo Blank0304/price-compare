@@ -4,13 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="price-compare-app" content="1">
-<title>比價小幫手｜momo・PChome・酷澎・蝦皮</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏷️</text></svg>">
+<title>比價小幫手｜7 大平台一次比價</title>
+<meta name="theme-color" content="#fff8f1">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐷</text></svg>">
 <style>
+  /* 溫馨可愛風：奶油底、珊瑚橘主色、薄荷綠＝便宜、咖啡色字 */
   :root {
-    --bg: #f5f6f8; --card: #fff; --ink: #1d232b; --muted: #6b7380; --line: #e4e7ec;
-    --accent: #0f766e; --accent-soft: #e6f4f2; --warn: #b45309; --warn-soft: #fff7e6; --bad: #b42318;
-    --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+    --bg: #fff8f1; --card: #fff; --ink: #4a3a33; --muted: #8f7d72; --line: #f2e3d6;
+    --accent: #d4573b; --accent-soft: #fff0e9; --mint: #2f9c7f; --mint-soft: #e7f6f0;
+    --sun: #ffcf6b; --sun-soft: #fff6dc;
+    --warn: #b0611c; --warn-soft: #fff4e2; --bad: #c0392b;
+    --radius: 18px; --shadow: 0 2px 4px rgba(190,120,80,.06), 0 8px 22px rgba(190,120,80,.09);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; }
@@ -188,19 +192,147 @@
   footer { margin-top: 30px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
   @media (max-width: 900px) { .best, .status { grid-template-columns: repeat(2, minmax(0, 1fr)); } .analysis { grid-template-columns: 1fr; } }
   @media (max-width: 520px) { .best { grid-template-columns: 1fr; } .searchbar { flex-wrap: wrap; } .searchbar button { width: 100%; } }
+
+  /* ===== 2.3.0 溫馨可愛主題（蓋過上面的舊樣式）===== */
+  body { font-size: 15.5px; line-height: 1.65; letter-spacing: .2px;
+    background: radial-gradient(circle at 8% 0%, #ffe9dc 0, transparent 340px), radial-gradient(circle at 100% 12%, #fff1c9 0, transparent 300px), var(--bg); }
+  .wrap { max-width: 1200px; padding: 24px 18px 70px; }
+  ::selection { background: #ffd9c9; }
+
+  /* 標題：小豬吉祥物 */
+  header.top { align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: nowrap; }
+  header.top .mascot { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 32px;
+    background: linear-gradient(145deg, #ffe1d3, #ffc9b5); box-shadow: inset 0 -3px 0 rgba(212,87,59,.15), var(--shadow); flex: none; }
+  header.top h1 { font-size: 26px; font-weight: 800; color: var(--ink); letter-spacing: 1px; }
+  header.top h1 span { color: var(--accent); }
+  header.top .sub { font-size: 13.5px; }
+
+  /* 卡片、按鈕 */
+  .card { border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  button { border-radius: 999px; border-color: var(--line); color: var(--ink); transition: background .15s, transform .1s, box-shadow .15s; }
+  button:hover:not(:disabled):not(.link) { background: #fff6f0; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button.primary, .banner .install { background: linear-gradient(180deg, #e46a4d, var(--accent)); border-color: var(--accent); border-radius: 999px;
+    box-shadow: 0 3px 0 #b2442b, 0 6px 14px rgba(212,87,59,.25); }
+  button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #ea7559, #d95d41); }
+  button.link { color: var(--accent); text-decoration-color: rgba(212,87,59,.4); text-underline-offset: 3px; }
+  :focus-visible { outline: 3px solid #ffb59f; outline-offset: 2px; }
+
+  /* 搜尋區 */
+  .searchcard { padding: 6px 4px 4px; }
+  .searchbar { padding: 16px 16px 10px; gap: 10px; }
+  .searchbar input { font-size: 18px; padding: 13px 20px; border-radius: 999px; border: 2px solid #f4d9c8; background: #fffdfb; }
+  .searchbar input:focus { border-color: #ef9a80; box-shadow: 0 0 0 4px #ffe6dc; }
+  .searchbar button.primary { padding: 12px 30px; font-size: 17px; }
+  .controls { display: block; padding: 2px 16px 12px; }
+  .crow { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 9px 0; border-top: 1px dashed var(--line); }
+  .crow:first-child { border-top: 0; }
+  .clabel { font-size: 13px; font-weight: 700; color: var(--muted); min-width: 86px; }
+  .chip { border: 1.5px solid var(--line); padding: 5px 13px; font-size: 13.5px; transition: background .15s, border-color .15s; }
+  .chip:has(input:checked) { border-color: color-mix(in srgb, var(--pc) 55%, white); background: color-mix(in srgb, var(--pc) 9%, white); font-weight: 600; }
+  .chip input { accent-color: var(--pc); }
+  .controls input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+  .controls select, .controls input[type=text] { border-radius: 999px; padding: 6px 12px; border: 1.5px solid var(--line); }
+  .excl .quick button { border-radius: 999px; }
+  .excl .quick button.on { background: #fff0ec; border-color: #f3b3a3; color: var(--bad); }
+  .costbox { margin-top: 2px; padding: 10px 14px; border-radius: 14px; background: #fffaf5; border: 1.5px solid var(--line); }
+  .costbox[open] { background: #fff; }
+  .costbox summary { font-size: 14px; list-style-position: inside; }
+  .costtable th { background: transparent; }
+  .costtable input, .promoform select, .promoform input, .cartform input[type=text], .cartform input[type=number], .citem input, .bitem input[type=number] { border-radius: 10px; border: 1.5px solid var(--line); }
+  .presetbar button:not(.link), .watchhead button, .sharebar button:not(.link), .promoform button[type=submit], .cartform button, #cartRun { background: var(--accent-soft); border-color: #f6c9b8; color: var(--accent); font-weight: 600; }
+  .history { padding: 2px 16px 14px; }
+  .history button { background: var(--sun-soft); border-color: #f6e2a8; color: #7a5a1c; }
+  #shareLine { background: #06c755; border-color: #06c755; color: #fff; box-shadow: 0 2px 0 #05a648; }
+
+  /* 提示橫幅 */
+  .banner { border-radius: var(--radius); border: 1.5px solid #f6d7a3; background: var(--sun-soft); box-shadow: var(--shadow); }
+  .banner.ok { border-color: #bfe5d6; background: var(--mint-soft); }
+
+  /* 區塊標題 */
+  h2.sec { font-size: 19px; font-weight: 800; margin: 34px 0 12px; align-items: center; }
+  h2.sec .ico { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 12px; background: var(--accent-soft); font-size: 18px; }
+  h2.sec small { font-size: 13px; }
+
+  /* 狀態列：7 個平台自動排 */
+  .status { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+  .st { border-top: 0; border-left: 5px solid var(--pc); border-radius: 14px; padding: 10px 12px; }
+  .st b { color: var(--pc); }
+
+  /* 各平台最划算 */
+  .best { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 14px; }
+  .bc { border-top: 0; padding: 14px; gap: 7px; overflow: hidden; }
+  .bc::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px; background: var(--pc); opacity: .85; }
+  .bc .plat { font-size: 14.5px; margin-top: 2px; }
+  .bc.win { outline: 0; border: 2px solid var(--sun); box-shadow: 0 0 0 4px #fff3cf, var(--shadow); background: linear-gradient(180deg, #fffaf0, #fff 120px); }
+  .bc .ribbon { top: 12px; right: 12px; background: linear-gradient(180deg, #ffd978, #ffc24a); color: #6b4a00; box-shadow: 0 2px 0 #e0a52b; }
+  .bc img { height: 160px; border-radius: 14px; background: #fff9f4; }
+  .bc .name { font-size: 13.5px; }
+  .bc .metric { font-size: 26px; color: var(--ink); letter-spacing: .5px; }
+  .bc .go { border-radius: 999px; padding: 9px; box-shadow: 0 3px 0 color-mix(in srgb, var(--pc) 70%, black); }
+  .bc.empty { min-height: 200px; background: repeating-linear-gradient(45deg, #fffaf6, #fffaf6 10px, #fff 10px, #fff 20px); }
+  .runner { border-top: 1.5px dashed var(--line); }
+
+  /* 分析、表格 */
+  .analysis .card { padding: 18px; }
+  .analysis h3 { font-size: 15.5px; }
+  .bar-track { height: 20px; border-radius: 999px; background: #f8ece3; }
+  .bar-fill { border-radius: 999px; }
+  .facts li { margin: 8px 0; }
+  .facts li::marker { color: var(--accent); }
+  .tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  table { font-size: 14px; }
+  th { background: #fff7f0; color: #9a6f5c; }
+  th, td { border-bottom: 1px solid #f6ebe2; padding: 10px 12px; }
+  tbody tr:nth-child(even) td { background: #fffcf9; }
+  tbody tr:hover td { background: #fff4ec; }
+  .rank1 td, table.spec td.cheap, .wtable tr.hit td { background: var(--mint-soft) !important; }
+  table.spec td.cheap { color: #1f6f59; }
+  .tablecard { border-radius: var(--radius); }
+  td.prod img, .bitem img { border-radius: 10px; background: #fff9f4; }
+  .pb { border-radius: 999px; padding: 2px 8px; }
+  .tag { border-radius: 999px; padding: 1px 8px; background: #f7efe8; }
+  .tag.p { color: #1f6f59; background: var(--mint-soft); }
+  .qty { border-radius: 999px; padding: 2px 9px; }
+  .buybtn { border-color: var(--accent); color: var(--accent); }
+  .buyed, .hitnote, .down { color: var(--mint); }
+  .watchcard, .cartcard, .buycard { padding: 16px 18px; }
+  .buygroup { border-left-width: 5px; border-radius: 4px; background: #fffcf9; padding: 8px 12px; }
+  .citem { background: var(--sun-soft); }
+  .card.filtered { padding: 14px 16px; }
+
+  /* 首頁空白時 */
+  .empty-hint { padding: 46px 16px 30px; }
+  .empty-hint .pig { font-size: 64px; line-height: 1; display: block; margin-bottom: 10px; animation: bob 2.6s ease-in-out infinite; }
+  .empty-hint h3 { margin: 0 0 6px; font-size: 20px; color: var(--ink); }
+  .empty-hint .examples { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+  .empty-hint .examples button { background: #fff; border: 1.5px solid #f4d9c8; font-size: 14px; padding: 6px 16px; }
+  @keyframes bob { 50% { transform: translateY(-6px) rotate(-4deg); } }
+  @media (prefers-reduced-motion: reduce) { .empty-hint .pig { animation: none; } }
+
+  footer { border-top: 1.5px dashed var(--line); padding-top: 16px; }
+  @media (max-width: 640px) {
+    header.top h1 { font-size: 22px; } header.top .mascot { width: 46px; height: 46px; font-size: 26px; }
+    .clabel { min-width: 0; width: 100%; }
+    .best { grid-template-columns: 1fr; }
+    h2.sec { font-size: 17px; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
-    <h1>🏷️ 比價小幫手</h1>
-    <span class="sub">一次比 momo・PChome 24h・酷澎・蝦皮・屈臣氏・康是美・寶雅，找出每個平台最划算的賣場</span>
+    <span class="mascot" aria-hidden="true">🐷</span>
+    <div>
+      <h1>比價<span>小幫手</span></h1>
+      <div class="sub">一次比 momo・PChome 24h・酷澎・蝦皮・屈臣氏・康是美・寶雅，幫你找最划算的那一家</div>
+    </div>
   </header>
 
   <div id="bridge-banner"></div>
   <div id="whatsnew"></div>
 
-  <div class="card">
+  <div class="card searchcard">
     <form class="searchbar" id="search-form">
       <input id="kw" type="search" placeholder="想買什麼？例如：舒潔 袖珍包" autocomplete="off" autofocus>
       <button class="primary" id="go" type="submit">比價</button>
@@ -224,6 +356,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.2.0"></script>
+<script type="module" src="./app.js?v=2.3.0"></script>
 </body>
 </html>

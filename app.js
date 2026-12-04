@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.2.0';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.3.0';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -774,13 +774,16 @@ function bindPromoBox(done) {
 }
 function renderControls() {
   $('#controls').innerHTML = `
-    <div class="chips">${P_KEYS.map(k => `<label class="chip" style="--pc:${PLATFORMS[k].color}"><input type="checkbox" data-plat="${k}" ${settings.platforms[k] ? 'checked' : ''}><span class="dot" style="background:${PLATFORMS[k].color}"></span>${esc(PLATFORMS[k].name)}</label>`).join('')}</div>
-    <label class="inline"><input type="checkbox" id="strict" ${settings.strict ? 'checked' : ''}>標題要包含所有關鍵字</label>
-    <label class="inline" title="蝦皮商城＝品牌官方、大型通路等認證賣場，排除個人賣家和代購"><input type="checkbox" id="shopeeMall" ${settings.shopeeMall ? 'checked' : ''}>蝦皮只看商城</label>
-    <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
-    <span class="inline excl">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="18">
-      <span class="quick">${EXCLUDE_QUICK.map(w => `<button type="button" data-ex="${esc(w)}" class="${exWords().includes(w) ? 'on' : ''}">${esc(w)}</button>`).join('')}</span></span>
-    <label class="inline">比較基準 <select id="metric">${metricOptions()}</select></label>
+    <div class="crow"><span class="clabel">🛍️ 要比的平台</span>
+      <div class="chips">${P_KEYS.map(k => `<label class="chip" style="--pc:${PLATFORMS[k].color}"><input type="checkbox" data-plat="${k}" ${settings.platforms[k] ? 'checked' : ''}><span class="dot" style="background:${PLATFORMS[k].color}"></span>${esc(PLATFORMS[k].name)}</label>`).join('')}</div></div>
+    <div class="crow"><span class="clabel">🔍 篩選</span>
+      <label class="inline"><input type="checkbox" id="strict" ${settings.strict ? 'checked' : ''}>標題要包含所有關鍵字</label>
+      <label class="inline" title="蝦皮商城＝品牌官方、大型通路等認證賣場，排除個人賣家和代購"><input type="checkbox" id="shopeeMall" ${settings.shopeeMall ? 'checked' : ''}>蝦皮只看商城</label>
+      <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
+      <label class="inline">比較基準 <select id="metric">${metricOptions()}</select></label></div>
+    <div class="crow"><span class="clabel">🚫 不要的字</span>
+      <span class="inline excl"><input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="20">
+      <span class="quick">${EXCLUDE_QUICK.map(w => `<button type="button" data-ex="${esc(w)}" class="${exWords().includes(w) ? 'on' : ''}">${esc(w)}</button>`).join('')}</span></span></div>
     <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span>${(() => { const n = settings.promos.filter(p => p.on !== false && promoStatus(p) === 'live').length; return n ? `<span class="promoon">🎉 ${n} 個活動進行中</span>` : ''; })()}</summary>
       <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
       <div class="presetbar"><button type="button" id="costPreset">一鍵填入建議運費（超商取貨）</button>
@@ -840,7 +843,15 @@ function renderHistory() {
 
 function render() {
   const el = $('#results');
-  if (!state.kw) { el.innerHTML = `<div class="empty-hint">輸入商品名稱後按「比價」。關鍵字越精準結果越好，例如「舒潔 袖珍包」比「衛生紙」好。</div>`; return; }
+  if (!state.kw) {
+    const ex = ['舒潔 袖珍包', '洗衣精 補充包', '美若康 保養液', '惹我 眉筆'];
+    el.innerHTML = `<div class="empty-hint"><span class="pig" aria-hidden="true">🐷</span>
+      <h3>今天想買什麼呢？</h3>
+      <div>輸入商品名稱按「比價」，小豬幫你翻遍 7 個平台找最划算的。<br>關鍵字寫「品牌＋品名」最準，例如「舒潔 袖珍包」比「衛生紙」好。</div>
+      <div class="examples">${ex.map(k => `<button type="button" data-ex-search="${esc(k)}">🔍 ${esc(k)}</button>`).join('')}</div></div>`;
+    el.querySelectorAll('[data-ex-search]').forEach(b => b.addEventListener('click', () => { $('#kw').value = b.dataset.exSearch; search(b.dataset.exSearch); }));
+    return;
+  }
   if (!MOCK && !bridge.version) {
     el.innerHTML = `<div class="banner" style="border-color:#f5b5ad;background:#fff4f2">
       <h2>⚠ 還沒偵測到「比價小幫手 連線元件」，所以沒辦法搜尋</h2>
@@ -884,13 +895,13 @@ function render() {
   // 各平台最划算
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
   const costNote = i => [i.cost.promoSave > 0 ? `🎉 ${i.cost.promos.join('＋')} −${money(i.cost.promoSave, i.cost.promoSave % 1 ? 1 : 0)}` : '', i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
-  const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
+  const bestHtml = `<h2 class="sec"><span class="ico">🏆</span>各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
       const p = PLATFORMS[k], b = byPlat[k][0], r = state.res[k];
       if (!b) return `<div class="card bc empty" style="--pc:${p.color}"><span class="plat">${esc(p.name)}</span>${r.status === 'loading' ? '<span><span class="spin"></span>搜尋中…</span>' : '沒有可比較的商品'}</div>`;
       const runners = byPlat[k].slice(1, 3);
       return `<div class="card bc ${b === winner && bests.length > 1 ? 'win' : ''}" style="--pc:${p.color}">
-        ${b === winner && bests.length > 1 ? '<span class="ribbon">全場最划算</span>' : ''}
+        ${b === winner && bests.length > 1 ? '<span class="ribbon">👑 全場最划算</span>' : ''}
         <span class="plat">${esc(p.name)}</span>
         <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
         <div class="name" title="${esc(b.name)}">${esc(b.name)}</div>
@@ -950,7 +961,7 @@ function render() {
       else facts.push(`你查過最便宜的是 ${mmdd(low.d)} 在 ${esc(PLATFORMS[low.low.p]?.name || '')}：${f(low.low.mv)}。`);
       histHtml = `<div class="hist">價格紀錄（${esc(M.label)}・售價）：${spark(log, { w: 220, h: 44 })}<br>${[...log.slice(-8)].map(e => `<span>${mmdd(e.d)} <b>${f(e.low.mv)}</b></span>`).join('')}</div>`;
     }
-    analysisHtml = `<h2 class="sec">價格分析</h2>
+    analysisHtml = `<h2 class="sec"><span class="ico">📊</span>價格分析</h2>
     <div class="analysis">
       <div class="card"><h3>${esc(M.label)}：最低 vs 中位數</h3>
         ${rows.map(r => `<div class="bar-row" style="--pc:${PLATFORMS[r.k].color}">
@@ -966,7 +977,7 @@ function render() {
   // 同規格比價
   const groups = specGroups(items, M);
   const platsOn = P_KEYS.filter(k => settings.platforms[k]);
-  const specHtml = groups.length ? `<h2 class="sec">同規格比價 <small>同樣份量在各平台的最低${net ? '到手價' : '售價'}・綠色＝最便宜</small></h2>
+  const specHtml = groups.length ? `<h2 class="sec"><span class="ico">📏</span>同規格比價 <small>同樣份量在各平台的最低${net ? '到手價' : '售價'}・綠色＝最便宜</small></h2>
     <div class="card tablecard"><table class="spec">
       <thead><tr><th>規格</th>${platsOn.map(k => `<th class="num" style="color:${PLATFORMS[k].color}">${esc(PLATFORMS[k].name)}</th>`).join('')}<th class="num">價差</th></tr></thead>
       <tbody>${groups.map(g => {
@@ -988,7 +999,7 @@ function render() {
   viewItems.sort((a, b) => state.sortDir * sorters[state.sortBy](a, b));
   const shownItems = viewItems.slice(0, state.limit);
   const arrow = k => state.sortBy === k ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '';
-  const tableHtml = items.length ? `<h2 class="sec">全部結果 <small>${items.length} 筆・點欄位標題可排序・點數量可修正</small></h2>
+  const tableHtml = items.length ? `<h2 class="sec"><span class="ico">📋</span>全部結果 <small>${items.length} 筆・點欄位標題可排序・點數量可修正</small></h2>
     <div class="tabs">${['all', ...P_KEYS.filter(k => settings.platforms[k])].map(v => `<button type="button" data-view="${v}" class="${state.view === v ? 'on' : ''}">${v === 'all' ? '全部' : esc(PLATFORMS[v].name)} (${v === 'all' ? items.length : items.filter(i => i.platform === v).length})</button>`).join('')}</div>
     <div class="card tablecard"><table>
       <thead><tr><th>平台</th><th>商品</th><th>數量</th><th class="num" data-sort="price">售價${arrow('price')}</th>${net ? `<th class="num" data-sort="pay">到手價${arrow('pay')}</th>` : ''}<th class="num" data-sort="metric">${esc(M.label)}${arrow('metric')}</th><th class="num" data-sort="rating">評價${arrow('rating')}</th></tr></thead>
@@ -1050,6 +1061,11 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.3.0', d: '2026-12-05', items: [
+    { t: '新外觀：溫馨可愛風 🐷',
+      how: '不用做任何事。網頁換成奶油色底、珊瑚橘按鈕，最便宜的格子是薄荷綠，全場最划算有 👑 金框。搜尋框下面的設定分成「🛍️ 要比的平台」「🔍 篩選」「🚫 不要的字」三列，每個結果區塊前面都有小圖示。還沒搜尋時，可以直接點下面的範例試試看。',
+      why: '功能越來越多，原本的畫面字擠在一起、不好找。新的排版把相同的東西放一起，重要的價格字比較大，看起來也比較舒服。' },
+  ] },
   { v: '2.2.0', d: '2026-12-05', items: [
     { t: '🎉 活動折扣',
       how: '點搜尋框下面的「💰 我的省錢設定」，最下面有「🎉 活動折扣」：選平台、選類型（打折／滿額折／活動免運），填數字和期間（例如康是美、打折、85、12/10～12/12），按「新增活動」。之後比價會自動算進到手價，商品下面會寫「🎉 85折 −$15」；購物清單和「已決定要買」也會一起算，還會提醒「再買 $X 可滿千折百」。活動前面的勾勾取消就暫時不算；過了結束日會自動不算。',
