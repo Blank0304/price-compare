@@ -37,6 +37,19 @@
   .excl .quick button { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
   .excl .quick button.on { background: #fff4f2; border-color: #f5b5ad; color: #c0392b; text-decoration: line-through; }
   .costbox .wow { margin-top: 8px; }
+  .promobox { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .promoon { margin-left: 8px; font-size: 12px; color: #b4231a; background: #fff1ef; border-radius: 999px; padding: 1px 8px; font-weight: 600; }
+  .plist { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 4px; }
+  .prow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .prow .pst { font-size: 11px; border-radius: 4px; padding: 0 6px; background: #eefaf3; color: #067647; }
+  .prow.soon .pst { background: #f0f2f5; color: var(--muted); }
+  .prow.over, .prow.off { opacity: .55; } .prow.over .pst { background: #f0f2f5; color: var(--muted); }
+  .promoform { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+  .promoform select, .promoform input { font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .promoform input[type=number] { width: 70px; }
+  .promoform button[type=submit] { font-size: 13px; padding: 4px 12px; }
+  #pErr { color: var(--bad); }
+  .promotxt { color: #b4231a; font-weight: 600; }
   .buybtn { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: #fff; cursor: pointer; }
   .buybtn:hover { background: var(--accent-soft); }
   .buyed { font-size: 12px; color: var(--accent); font-weight: 600; }
@@ -203,7 +216,7 @@
   <div id="results"></div>
 
   <footer>
-    <div>・價格是搜尋結果頁上顯示的價格。在「💰 我的省錢設定」填運費和回饋，就會改用<b>到手價</b>比較；<b>折價券沒有算進去</b>，結帳前請以賣場頁面為準。</div>
+    <div>・價格是搜尋結果頁上顯示的價格。在「💰 我的省錢設定」填運費和回饋，就會改用<b>到手價</b>比較；平台活動（全館打折、滿額折）可以在那裡的「🎉 活動折扣」自己填。<b>折價券沒有算進去</b>，結帳前請以賣場頁面為準。</div>
     <div>・價格比行情便宜一半以上、數量寫成範圍（例如 15~30 包）或蝦皮多規格的商品，會標 ⚠ 並先不選為最划算。</div>
     <div>・「數量」是從商品名稱自動推算的（例如「10抽x30包x4串」＝120包、1200抽），算錯時點一下數量就能修正。</div>
     <div>・蝦皮多規格商品：符合條件的前 8 筆會讀出每個規格的價格、拆開來比；其餘的顯示最便宜那個規格的價格，會標 ⚠。</div>
@@ -211,6 +224,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.1.2"></script>
+<script type="module" src="./app.js?v=2.2.0"></script>
 </body>
 </html>

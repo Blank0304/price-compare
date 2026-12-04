@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.1.2';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.2.0';
 
-const APP_VERSION = '2.1.2';
+const APP_VERSION = '2.2.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -31,7 +31,34 @@ const COST_PRESET = { checked: '2026/12', values: {
   momo: { fee: '60', free: '290' }, pchome: { fee: '55', free: '350' },
   coupang: { fee: '60', free: '490' }, shopee: { fee: '60', free: '199' },
 } };
-const useNet = () => P_KEYS.some(k => +settings.cost[k].fee > 0 || +settings.cost[k].rebate > 0);
+// 活動折扣（朋友自己輸入）：{ id, platform, type: 'pct'打折 | 'minus'滿額折 | 'ship'活動免運, pct, min, off, free, start, end, note, on }
+settings.promos ||= [];
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const promoStatus = p => (p.start && p.start > todayStr()) ? 'soon' : (p.end && p.end < todayStr()) ? 'over' : 'live';
+const activePromos = k => settings.promos.filter(p => p.on !== false && p.platform === k && promoStatus(p) === 'live');
+const pctText = v => `${String(+v).replace(/\.0$/, '')}折`; // 85 → 85折、88 → 88折
+const promoLabel = p => p.type === 'pct' ? pctText(p.pct) : p.type === 'minus' ? `滿${p.min}折${p.off}` : +p.free > 0 ? `滿${p.free}免運` : '全館免運';
+// 打折：同平台有好幾個時取最划算的那個（通常不能疊加）
+function promoPct(k) {
+  const list = activePromos(k).filter(p => p.type === 'pct' && +p.pct > 0 && +p.pct < 100);
+  return list.length ? list.reduce((a, b) => (+b.pct < +a.pct ? b : a)) : null;
+}
+// 滿額折：金額到門檻的裡面折最多的
+function promoMinus(k, amount) {
+  const list = activePromos(k).filter(p => p.type === 'minus' && +p.off > 0 && amount >= (+p.min || 0));
+  return list.length ? list.reduce((a, b) => (+b.off > +a.off ? b : a)) : null;
+}
+// 還差多少可以用滿額折（湊單提示用）
+function promoMinusNext(k, amount) {
+  const list = activePromos(k).filter(p => p.type === 'minus' && +p.off > 0 && amount < +p.min);
+  return list.length ? list.reduce((a, b) => (+b.min < +a.min ? b : a)) : null;
+}
+// 活動免運門檻（0＝全館免運）；沒有活動回傳 null
+function promoFree(k) {
+  const list = activePromos(k).filter(p => p.type === 'ship');
+  return list.length ? Math.min(...list.map(p => +p.free || 0)) : null;
+}
+const useNet = () => P_KEYS.some(k => +settings.cost[k].fee > 0 || +settings.cost[k].rebate > 0 || (settings.platforms[k] && activePromos(k).length));
 let overrides = store.get('overrides', {});
 let history = store.get('history', []);
 
@@ -222,21 +249,31 @@ function enrich(it) {
 }
 // 到手價＝售價＋運費（沒到免運門檻、商品也沒標免運時）−回饋
 // 酷澎 WOW 會員：酷澎不算運費
+// 活動：先打折，再看滿額折，免運門檻用折後金額算；回饋也用折後金額算
 function costOf(it) {
-  const c = settings.cost[it.platform] || {};
-  const wow = it.platform === 'coupang' && settings.coupangWow;
-  const fee = wow ? 0 : +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
+  const k = it.platform;
+  const c = settings.cost[k] || {};
+  const wow = k === 'coupang' && settings.coupangWow;
+  const pp = promoPct(k);
+  const base = pp ? Math.round(it.price * pp.pct) / 100 : it.price;
+  const pm = promoMinus(k, base);
+  const after = Math.max(0, base - (pm ? +pm.off : 0));
+  const pf = promoFree(k);
+  const fee = wow ? 0 : +c.fee || 0, free = pf ?? (+c.free || 0), rebate = +c.rebate || 0;
   const freeTag = (it.tags || []).some(t => /免運/.test(t));
-  const ship = fee && !freeTag && !(free && it.price >= free) ? fee : 0;
-  const back = Math.round(it.price * rebate) / 100;
-  const net = it.price + ship - back;
-  // 湊免運：同一件一次買 n 組剛好到門檻（最多 5 組），每組平均到手價＝售價−回饋（不用付運費）
+  const reached = pf != null ? after >= pf : free && after >= free;
+  const ship = fee && !freeTag && !reached ? fee : 0;
+  const back = Math.round(after * rebate) / 100;
+  const net = after + ship - back;
+  const promoSave = Math.round((it.price - after) * 100) / 100;
+  const promos = [pp, pm].filter(Boolean).map(promoLabel).concat(pf != null && !freeTag && fee && reached ? [promoLabel(activePromos(k).find(p => p.type === 'ship'))] : []);
+  // 湊免運：同一件一次買 n 組剛好到門檻（最多 5 組），每組平均到手價＝折後價−回饋（不用付運費）
   let bundle = null;
-  if (ship && free && it.price > 0) {
-    const n = Math.ceil(free / it.price);
-    if (n >= 2 && n <= 5) bundle = { n, each: it.price - back, total: it.price * n };
+  if (ship && free && base > 0) {
+    const n = Math.ceil(free / base);
+    if (n >= 2 && n <= 5) bundle = { n, each: base - Math.round(base * rebate) / 100, total: base * n };
   }
-  return { ship, back, net, gap: ship && free ? free - it.price : 0, bundle, wow };
+  return { ship, back, net, gap: ship && free ? free - after : 0, bundle, wow, promoSave, promos };
 }
 const exWords = () => (settings.exclude || '').split(/[\s,，]+/).filter(Boolean);
 // 被排除字擋掉的筆數（顯示在「重點」）
@@ -468,14 +505,23 @@ function pickForCart(A) {
   return picks;
 }
 // 一個平台買一批東西的運費：有填省錢設定才算；全部都標免運就不加；滿門檻免運
+// 活動：打折算在每件上，滿額折算在整筆上，免運門檻用折後金額
 function shipFor(k, picked) {
   const c = settings.cost[k] || {};
-  const fee = k === 'coupang' && settings.coupangWow ? 0 : +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
-  const sub = picked.reduce((s, x) => s + x.it.price * x.qty, 0);
+  const pp = promoPct(k), pf = promoFree(k);
+  const fee = k === 'coupang' && settings.coupangWow ? 0 : +c.fee || 0, free = pf ?? (+c.free || 0), rebate = +c.rebate || 0;
+  const raw = picked.reduce((s, x) => s + x.it.price * x.qty, 0);
+  const disc = pp ? Math.round(raw * pp.pct) / 100 : raw;
+  const pm = promoMinus(k, disc);
+  const sub = Math.max(0, disc - (pm ? +pm.off : 0));
   const allFree = picked.every(x => (x.it.tags || []).some(t => /免運/.test(t)));
-  const ship = fee && !allFree && !(free && sub >= free) ? fee : 0;
+  const reached = pf != null ? sub >= pf : free && sub >= free;
+  const ship = fee && !allFree && !reached ? fee : 0;
   const back = Math.round(sub * rebate) / 100;
-  return { sub, ship, back, total: sub + ship - back, gap: ship && free ? free - sub : 0 };
+  const next = promoMinusNext(k, disc);
+  return { sub, raw, promoSave: Math.round((raw - sub) * 100) / 100, promos: [pp, pm].filter(Boolean).map(promoLabel),
+    minusGap: next ? { gap: Math.ceil(+next.min - disc), label: promoLabel(next) } : null,
+    ship, back, total: sub + ship - back, gap: ship && free ? free - sub : 0 };
 }
 async function runCart() {
   if (cartState.running || !cart.length) return;
@@ -536,7 +582,8 @@ function renderCart() {
         remember(Object.values(r.picks));
         return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(i.price * r.qty)}</a><div class="sub2">${esc(i.q.label)}</div>${buyBtn(i)}</td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
       }).join('')}
-      <tr class="sum"><td>小計</td>${R.single.map(s => `<td class="num">${s.sub ? f(s.sub) : '—'}${s.missing ? `<div class="sub2">缺 ${s.missing} 樣</div>` : ''}</td>`).join('')}</tr>
+      <tr class="sum"><td>小計</td>${R.single.map(s => `<td class="num">${s.raw ? f(s.raw) : '—'}${s.missing ? `<div class="sub2">缺 ${s.missing} 樣</div>` : ''}</td>`).join('')}</tr>
+      ${R.single.some(s => s.promoSave > 0 || s.minusGap) ? `<tr class="sum"><td>🎉 活動</td>${R.single.map(s => `<td class="num sub2">${s.promoSave > 0 ? `<span class="promotxt">−${money(s.promoSave, s.promoSave % 1 ? 1 : 0)}</span><br>${esc(s.promos.join('＋'))}` : ''}${s.minusGap && s.raw ? `<br>再買 ${f(s.minusGap.gap)} 可${esc(s.minusGap.label)}` : ''}</td>`).join('')}</tr>` : ''}
       ${R.net ? `<tr class="sum"><td>運費／回饋</td>${R.single.map(s => `<td class="num sub2">${s.sub ? (s.ship ? `+${f(s.ship)}` : '免運') + (s.back ? `<br>−${money(s.back, 1)}` : '') + (s.gap > 0 ? `<br>差 ${f(s.gap)} 免運` : '') : ''}</td>`).join('')}</tr>` : ''}
       <tr class="sum total"><td>總計</td>${R.single.map(s => `<td class="num ${best && s === best ? 'cheap' : ''}"><b>${s.sub ? f(s.total) : '—'}</b></td>`).join('')}</tr>
       </tbody></table></div>
@@ -589,7 +636,7 @@ function renderBuy() {
     const s = todo.length ? shipFor(g.k, todo.map(b => ({ it: b, qty: b.qty }))) : null;
     if (s) grand += s.total;
     return `<div class="buygroup" style="--pc:${PLATFORMS[g.k].color}">
-      <div class="bghead"><b>${esc(PLATFORMS[g.k].name)}</b> ${s ? `小計 ${money(s.sub)}${net ? (s.ship ? `・運費 +${money(s.ship)}${s.gap > 0 ? `・<span class="gapnote">再買 ${money(s.gap)} 就免運</span>` : ''}` : '・免運') : ''}${s.back ? `・回饋 −${money(s.back, 1)}` : ''}・<b>${money(s.total)}</b>` : '<span class="sub2">都買好了</span>'}</div>
+      <div class="bghead"><b>${esc(PLATFORMS[g.k].name)}</b> ${s ? `小計 ${money(s.raw)}${s.promoSave > 0 ? `・<span class="promotxt">🎉 ${esc(s.promos.join('＋'))} −${money(s.promoSave, s.promoSave % 1 ? 1 : 0)}</span>` : ''}${s.minusGap ? `・<span class="gapnote">再買 ${money(s.minusGap.gap)} 可${esc(s.minusGap.label)}</span>` : ''}${net ? (s.ship ? `・運費 +${money(s.ship)}${s.gap > 0 ? `・<span class="gapnote">再買 ${money(s.gap)} 就免運</span>` : ''}` : '・免運') : ''}${s.back ? `・回饋 −${money(s.back, 1)}` : ''}・<b>${money(s.total)}</b>` : '<span class="sub2">都買好了</span>'}</div>
       ${g.list.map(b => `<div class="bitem ${b.done ? 'done' : ''}">
         <input type="checkbox" data-bdone="${esc(b.key)}" ${b.done ? 'checked' : ''} title="買好了打勾">
         <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
@@ -672,6 +719,59 @@ function refreshMetricOptions(items) {
   const sel = $('#metric');
   if (sel && document.activeElement !== sel) sel.innerHTML = metricOptions();
 }
+// 🎉 活動折扣：輸入表單＋清單（在「我的省錢設定」裡）
+const mdText = d => (d ? `${+d.slice(5, 7)}/${+d.slice(8, 10)}` : '');
+function promoBoxHtml() {
+  const st = { live: '進行中', soon: '還沒開始', over: '已結束' };
+  const rows = settings.promos.map(p => {
+    const s = promoStatus(p);
+    const period = p.start || p.end ? `${mdText(p.start) || '現在'}～${mdText(p.end) || '不限'}` : '不限期間';
+    return `<div class="prow ${s} ${p.on === false ? 'off' : ''}">
+      <label><input type="checkbox" data-pon="${esc(p.id)}" ${p.on !== false ? 'checked' : ''} title="勾選＝比價時套用"> <b>${esc(PLATFORMS[p.platform]?.name || p.platform)}</b> ${esc(promoLabel(p))}</label>
+      <span class="sub2">${esc(period)}${p.note ? '・' + esc(p.note) : ''}</span>
+      <span class="pst">${st[s]}</span>
+      <button type="button" class="link" data-pdel="${esc(p.id)}" title="刪除">✕</button></div>`;
+  }).join('');
+  const over = settings.promos.filter(p => promoStatus(p) === 'over').length;
+  return `<div class="promobox"><div><b>🎉 活動折扣</b> <span class="sub2">看到平台在辦活動（例如康是美 1212 全館 85 折、滿千折百）就填進來，比價時會算進到手價；過了結束日自動不算。限 App、要領券、部分商品不適用的，結帳時以實際為準。</span></div>
+    ${rows ? `<div class="plist">${rows}</div>` : ''}
+    ${over ? `<button type="button" class="link" id="promoClean">清掉已結束的 ${over} 個</button>` : ''}
+    <form id="promoForm" class="promoform">
+      <select id="pPlat">${P_KEYS.map(k => `<option value="${k}">${esc(PLATFORMS[k].name)}</option>`).join('')}</select>
+      <select id="pType"><option value="pct">打折</option><option value="minus">滿額折</option><option value="ship">活動免運</option></select>
+      <span data-pt="pct"><input type="number" id="pPct" min="1" max="99" step="0.5" placeholder="85"> 折</span>
+      <span data-pt="minus" hidden>滿 $<input type="number" id="pMin" min="0" placeholder="1000"> 折 $<input type="number" id="pOff" min="1" placeholder="100"></span>
+      <span data-pt="ship" hidden>滿 $<input type="number" id="pFree" min="0" placeholder="0"> 免運 <span class="sub2">（0＝全館免運）</span></span>
+      <span>期間 <input type="date" id="pStart" value="${todayStr()}"> ～ <input type="date" id="pEnd"></span>
+      <input type="text" id="pNote" placeholder="備註（可不填），例如：限 App" size="16">
+      <button type="submit">新增活動</button> <span class="sub2" id="pErr"></span>
+    </form></div>`;
+}
+function bindPromoBox(done) {
+  const form = $('#promoForm');
+  if (!form) return;
+  const showType = () => form.querySelectorAll('[data-pt]').forEach(s => { s.hidden = s.dataset.pt !== $('#pType').value; });
+  $('#pType').addEventListener('change', showType);
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const type = $('#pType').value, err = m => { $('#pErr').textContent = m; };
+    const p = { id: 'p' + Date.now().toString(36), platform: $('#pPlat').value, type, start: $('#pStart').value, end: $('#pEnd').value, note: $('#pNote').value.trim(), on: true };
+    if (type === 'pct') {
+      let v = parseFloat($('#pPct').value);
+      if (v > 0 && v <= 10) v *= 10; // 「8.5折」也看得懂
+      if (!(v > 0 && v < 100)) return err('請填幾折，例如 85（＝85折）或 9（＝9折）');
+      p.pct = Math.round(v * 10) / 10;
+    } else if (type === 'minus') {
+      p.min = Math.max(0, +$('#pMin').value || 0); p.off = +$('#pOff').value || 0;
+      if (!(p.off > 0)) return err('請填滿多少折多少，例如滿 1000 折 100');
+    } else p.free = Math.max(0, +$('#pFree').value || 0);
+    if (p.start && p.end && p.end < p.start) return err('結束日比開始日早');
+    settings.promos.push(p); done();
+  });
+  $('#controls').querySelectorAll('[data-pon]').forEach(c => c.addEventListener('change', () => { settings.promos.find(p => p.id === c.dataset.pon).on = c.checked; done(); }));
+  $('#controls').querySelectorAll('[data-pdel]').forEach(b => b.addEventListener('click', () => { settings.promos = settings.promos.filter(p => p.id !== b.dataset.pdel); done(); }));
+  $('#promoClean')?.addEventListener('click', () => { settings.promos = settings.promos.filter(p => promoStatus(p) !== 'over'); done(); });
+}
 function renderControls() {
   $('#controls').innerHTML = `
     <div class="chips">${P_KEYS.map(k => `<label class="chip" style="--pc:${PLATFORMS[k].color}"><input type="checkbox" data-plat="${k}" ${settings.platforms[k] ? 'checked' : ''}><span class="dot" style="background:${PLATFORMS[k].color}"></span>${esc(PLATFORMS[k].name)}</label>`).join('')}</div>
@@ -681,7 +781,7 @@ function renderControls() {
     <span class="inline excl">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="18">
       <span class="quick">${EXCLUDE_QUICK.map(w => `<button type="button" data-ex="${esc(w)}" class="${exWords().includes(w) ? 'on' : ''}">${esc(w)}</button>`).join('')}</span></span>
     <label class="inline">比較基準 <select id="metric">${metricOptions()}</select></label>
-    <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span></summary>
+    <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span>${(() => { const n = settings.promos.filter(p => p.on !== false && promoStatus(p) === 'live').length; return n ? `<span class="promoon">🎉 ${n} 個活動進行中</span>` : ''; })()}</summary>
       <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
       <div class="presetbar"><button type="button" id="costPreset">一鍵填入建議運費（超商取貨）</button>
         <button type="button" class="link" id="costClear">清空運費</button>
@@ -693,6 +793,7 @@ function renderControls() {
         <td>$ <input type="number" min="0" data-cost="${k}" data-f="free" value="${esc(settings.cost[k].free)}" placeholder="例如 490"></td>
         <td><input type="number" min="0" max="100" step="0.1" data-cost="${k}" data-f="rebate" value="${esc(settings.cost[k].rebate)}" placeholder="例如 3"> %</td></tr>`).join('')}
       </tbody></table>
+      ${promoBoxHtml()}
     </details>`;
   const save = () => { store.set('settings', settings); render(); };
   const fillCost = vals => {
@@ -700,6 +801,7 @@ function renderControls() {
     store.set('settings', settings);
     renderControls(); $('#controls .costbox').open = true; render();
   };
+  bindPromoBox(() => { store.set('settings', settings); renderControls(); $('#controls .costbox').open = true; render(); renderBuy(); if (cartState.result) renderCart(); });
   $('#costPreset').addEventListener('click', () => fillCost(k => COST_PRESET.values[k] || {}));
   $('#costClear').addEventListener('click', () => fillCost(() => ({ fee: '', free: '' })));
   $('#controls').querySelectorAll('[data-cost]').forEach(inp => inp.addEventListener('input', () => {
@@ -781,7 +883,7 @@ function render() {
 
   // 各平台最划算
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
-  const costNote = i => [i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
+  const costNote = i => [i.cost.promoSave > 0 ? `🎉 ${i.cost.promos.join('＋')} −${money(i.cost.promoSave, i.cost.promoSave % 1 ? 1 : 0)}` : '', i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
   const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
       const p = PLATFORMS[k], b = byPlat[k][0], r = state.res[k];
@@ -820,6 +922,8 @@ function render() {
     const sus = items.filter(i => i.sus && i.mv != null).length;
     if (sus) facts.push(`有 ${sus} 筆價格比行情便宜一半以上、數量寫成範圍，或是蝦皮多規格，<b>先不選為最划算</b>（表格裡標 ⚠；確認後點數量修正，就會列入比較）。`);
     if (net) facts.push(`已把你填的運費和回饋算進去（到手價）${settings.coupangWow ? '，酷澎以 WOW 會員不算運費' : ''}；折價券沒有算。`);
+    const livePromos = P_KEYS.filter(k => settings.platforms[k]).flatMap(k => activePromos(k));
+    if (livePromos.length) facts.push(`🎉 已套用你填的活動：${livePromos.map(p => `${esc(PLATFORMS[p.platform].name)} ${esc(promoLabel(p))}${p.end ? `（到 ${mdText(p.end)}）` : ''}`).join('、')}。活動常有排除商品，結帳時以實際為準。`);
     // 湊免運：一次買幾組到門檻後，有沒有比目前最划算更便宜
     if (winner) {
       const b = items.filter(i => i.bundleMv != null && !i.sus && i.bundleMv < winner.mv).sort((a, c) => a.bundleMv - c.bundleMv)[0];
@@ -946,6 +1050,11 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.2.0', d: '2026-12-05', items: [
+    { t: '🎉 活動折扣',
+      how: '點搜尋框下面的「💰 我的省錢設定」，最下面有「🎉 活動折扣」：選平台、選類型（打折／滿額折／活動免運），填數字和期間（例如康是美、打折、85、12/10～12/12），按「新增活動」。之後比價會自動算進到手價，商品下面會寫「🎉 85折 −$15」；購物清單和「已決定要買」也會一起算，還會提醒「再買 $X 可滿千折百」。活動前面的勾勾取消就暫時不算；過了結束日會自動不算。',
+      why: '1212、週年慶這種時候，平台全館打折或滿額折，只看標價會比錯。活動只有你看得到（App、會員、信用卡），所以讓你自己填，只存在你的瀏覽器。' },
+  ] },
   { v: '2.1.2', d: '2026-12-05', items: ['修正：比較基準選「每入」這類單位時，標題沒寫數量的單品（例如屈臣氏「惹我眉筆(灰)」）不會列入比較。現在沒寫數量的當成 1 個來算。'] },
   { v: '2.1.1', d: '2026-12-04', items: ['修正：比較基準選「每入」這類單位時，標題寫「3支」「1個」的商品算不出單價（例如酷澎的眉筆顯示「沒有可比較的商品」）。現在入、支、個、條、片、顆、瓶…這種一個一個算的單位會一起比。'] },
   { v: '2.1.0', d: '2026-12-04', items: [
