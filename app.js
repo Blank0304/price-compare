@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.1.1';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.1.2';
 
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.1.2';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -269,6 +269,9 @@ function visibleItems(resMap = state.res, kw = state.kw) {
 // 包、盒、袋、組、箱這種「裝很多個」的單位不算進來
 const PIECE_UNITS = ['入', '支', '個', '條', '片', '顆', '粒', '錠', '瓶', '罐', '捲', '卷', '雙', '球', '桶'];
 const sameUnit = (u, d) => u === d || (PIECE_UNITS.includes(u) && PIECE_UNITS.includes(d));
+// 用「每入／每支…」比的時候有幾個；標題完全沒寫數量（例如「惹我眉筆(灰)」）的單品當成 1 個
+const unitsOf = (q, d) => sameUnit(q.unit, d) ? q.count
+  : q.unit === '件' && q.count === 1 && !q.totalSheets && PIECE_UNITS.includes(d) ? 1 : null;
 function decideMetric(items) {
   const n = items.length || 1;
   const share = f => items.filter(f).length / n;
@@ -291,7 +294,7 @@ function decideMetric(items) {
       case 'sheets': return i.q.totalSheets ? i.pay / i.q.totalSheets * 100 : null;
       case 'ml': return i.q.totalMl ? i.pay / i.q.totalMl * 100 : null;
       case 'g': return i.q.totalG ? i.pay / i.q.totalG * 100 : null;
-      case 'unit': return sameUnit(i.q.unit, domUnit) ? i.pay / i.q.count : null;
+      case 'unit': { const n = unitsOf(i.q, domUnit); return n ? i.pay / n : null; }
       default: return i.pay;
     }
   };
@@ -450,7 +453,7 @@ function addToCart(kw, qty = 1) {
   store.set('cart', cart); cartState.result = null; renderCart();
 }
 // 份量：依比較基準取「總共多少」（抽數、ml、g、個數；只看售價時＝1 件）
-const amountOf = (i, M) => ({ sheets: i.q.totalSheets, ml: i.q.totalMl, g: i.q.totalG, unit: sameUnit(i.q.unit, M.domUnit) ? i.q.count : null }[M.m] ?? (M.m === 'price' ? 1 : null));
+const amountOf = (i, M) => ({ sheets: i.q.totalSheets, ml: i.q.totalMl, g: i.q.totalG, unit: unitsOf(i.q, M.domUnit) }[M.m] ?? (M.m === 'price' ? 1 : null));
 // 每個平台挑一件：份量跟「一般常見的份量」（中位數）差不多（一半～兩倍）裡單價最低的，避免拿整箱跟一包比總價
 function pickForCart(A) {
   const amounts = A.items.filter(i => !i.sus && i.mv != null).map(i => amountOf(i, A.M)).filter(Boolean);
@@ -614,7 +617,7 @@ function specGroups(items, M) {
     const q = i.q;
     switch (M.m) {
       case 'sheets': return q.sheetsEach && q.totalSheets ? [`s${q.sheetsEach}|${q.totalSheets}`, `每包${q.sheetsEach}抽 × ${Math.round(q.totalSheets / q.sheetsEach)}包`, q.totalSheets] : null;
-      case 'unit': return sameUnit(q.unit, M.domUnit) ? [`u${q.count}`, `${q.count}${M.domUnit}`, q.count] : null;
+      case 'unit': { const n = unitsOf(q, M.domUnit); return n ? [`u${n}`, `${n}${M.domUnit}`, n] : null; }
       case 'ml': return q.totalMl ? [`m${Math.round(q.totalMl)}`, q.totalMl >= 1000 ? `共 ${+(q.totalMl / 1000).toFixed(2)} L` : `共 ${Math.round(q.totalMl)} ml`, q.totalMl] : null;
       case 'g': return q.totalG ? [`g${Math.round(q.totalG)}`, q.totalG >= 1000 ? `共 ${+(q.totalG / 1000).toFixed(2)} kg` : `共 ${Math.round(q.totalG)} g`, q.totalG] : null;
       default: return null;
@@ -943,6 +946,7 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.1.2', d: '2026-12-05', items: ['修正：比較基準選「每入」這類單位時，標題沒寫數量的單品（例如屈臣氏「惹我眉筆(灰)」）不會列入比較。現在沒寫數量的當成 1 個來算。'] },
   { v: '2.1.1', d: '2026-12-04', items: ['修正：比較基準選「每入」這類單位時，標題寫「3支」「1個」的商品算不出單價（例如酷澎的眉筆顯示「沒有可比較的商品」）。現在入、支、個、條、片、顆、瓶…這種一個一個算的單位會一起比。'] },
   { v: '2.1.0', d: '2026-12-04', items: [
     { t: '「已決定要買」清單',
