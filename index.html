@@ -32,7 +32,11 @@
   .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; background: #fff; cursor: pointer; user-select: none; font-size: 13px; }
   .chip input { margin: 0; }
   .chip .dot { width: 9px; height: 9px; border-radius: 50%; }
-  .controls label.inline { display: inline-flex; align-items: center; gap: 6px; }
+  .controls label.inline, .controls span.inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .excl .quick { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+  .excl .quick button { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
+  .excl .quick button.on { background: #fff4f2; border-color: #f5b5ad; color: #c0392b; text-decoration: line-through; }
+  .costbox .wow { margin-top: 8px; }
   .controls select, .controls input[type=text] { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
   .history { padding: 0 14px 12px; display: flex; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--muted); align-items: center; }
   .history button { font-size: 12px; padding: 2px 10px; border-radius: 999px; }
@@ -169,6 +173,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=1.4.0"></script>
+<script type="module" src="./app.js?v=1.5.0"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.4.0';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.5.0';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -15,8 +15,10 @@ const store = {
 };
 const settings = Object.assign({
   platforms: Object.fromEntries(P_KEYS.map(k => [k, true])),
-  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true, cost: {},
+  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true, cost: {}, coupangWow: false,
 }, store.get('settings', {}));
+// 排除字的快速按鈕（點一下加入／移除）
+const EXCLUDE_QUICK = ['二手', '福利品', '展示品', '拆封', '試用', '隨身'];
 // 我的省錢設定：各平台單買運費、滿多少免運、信用卡/點數回饋%（留空＝不算）
 settings.cost ||= {};
 P_KEYS.forEach(k => { settings.cost[k] = Object.assign({ fee: '', free: '', rebate: '' }, settings.cost[k]); });
@@ -186,13 +188,29 @@ function enrich(it) {
   return { ...it, q, edited: !!ov, cost, pay: useNet() ? cost.net : it.price };
 }
 // 到手價＝售價＋運費（沒到免運門檻、商品也沒標免運時）−回饋
+// 酷澎 WOW 會員：酷澎不算運費
 function costOf(it) {
   const c = settings.cost[it.platform] || {};
-  const fee = +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
+  const wow = it.platform === 'coupang' && settings.coupangWow;
+  const fee = wow ? 0 : +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
   const freeTag = (it.tags || []).some(t => /免運/.test(t));
   const ship = fee && !freeTag && !(free && it.price >= free) ? fee : 0;
   const back = Math.round(it.price * rebate) / 100;
-  return { ship, back, net: it.price + ship - back, gap: ship && free ? free - it.price : 0 };
+  const net = it.price + ship - back;
+  // 湊免運：同一件一次買 n 組剛好到門檻（最多 5 組），每組平均到手價＝售價−回饋（不用付運費）
+  let bundle = null;
+  if (ship && free && it.price > 0) {
+    const n = Math.ceil(free / it.price);
+    if (n >= 2 && n <= 5) bundle = { n, each: it.price - back, total: it.price * n };
+  }
+  return { ship, back, net, gap: ship && free ? free - it.price : 0, bundle, wow };
+}
+const exWords = () => (settings.exclude || '').split(/[\s,，]+/).filter(Boolean);
+// 被排除字擋掉的筆數（顯示在「重點」）
+function excludedCount(resMap = state.res, kw = state.kw) {
+  if (!settings.exclude) return 0;
+  return P_KEYS.filter(k => settings.platforms[k]).reduce((n, k) => n + (resMap[k]?.items || [])
+    .filter(it => (!settings.strict || matchesAll(it.name, kw)) && containsAny(it.name, settings.exclude)).length, 0);
 }
 function visibleItems(resMap = state.res, kw = state.kw) {
   const out = [];
@@ -238,7 +256,11 @@ function decideMetric(items) {
 function analyze(resMap, kw) {
   const items = visibleItems(resMap, kw);
   const M = decideMetric(items);
-  items.forEach(i => { i.mv = M.value(i); });
+  items.forEach(i => {
+    i.mv = M.value(i);
+    // 湊免運後的單位價（按比例：每組到手價 ÷ 單買到手價）
+    i.bundleMv = i.cost.bundle && i.mv != null && i.pay > 0 ? i.mv * i.cost.bundle.each / i.pay : null;
+  });
   // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
   // 手動修正過數量的視為已確認
   const withMv = items.filter(i => i.mv != null);
@@ -391,7 +413,8 @@ function renderControls() {
     <label class="inline"><input type="checkbox" id="strict" ${settings.strict ? 'checked' : ''}>標題要包含所有關鍵字</label>
     <label class="inline" title="蝦皮商城＝品牌官方、大型通路等認證賣場，排除個人賣家和代購"><input type="checkbox" id="shopeeMall" ${settings.shopeeMall ? 'checked' : ''}>蝦皮只看商城</label>
     <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
-    <label class="inline">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="例如：濕紙巾 紙手帕" size="16"></label>
+    <span class="inline excl">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="18">
+      <span class="quick">${EXCLUDE_QUICK.map(w => `<button type="button" data-ex="${esc(w)}" class="${exWords().includes(w) ? 'on' : ''}">${esc(w)}</button>`).join('')}</span></span>
     <label class="inline">比較基準 <select id="metric">
       ${[['auto', '自動判斷'], ['sheets', '每100抽（面紙）'], ['unit', '每單位（包/瓶/個…）'], ['ml', '每100ml'], ['g', '每100g'], ['price', '只看售價']].map(([v, t]) => `<option value="${v}" ${settings.metric === v ? 'selected' : ''}>${t}</option>`).join('')}
     </select></label>
@@ -399,7 +422,8 @@ function renderControls() {
       <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
       <div class="presetbar"><button type="button" id="costPreset">一鍵填入建議運費（超商取貨）</button>
         <button type="button" class="link" id="costClear">清空運費</button>
-        <span class="sub2">建議值是 ${COST_PRESET.checked} 查的各平台一般規則（非付費會員），只會填運費和門檻，不會動你的回饋 %。酷澎 WOW 會員請把酷澎運費改成 0；有免運券或活動時以結帳頁為準。</span></div>
+        <span class="sub2">建議值是 ${COST_PRESET.checked} 查的各平台一般規則（非付費會員），只會填運費和門檻，不會動你的回饋 %。有免運券或活動時以結帳頁為準。</span></div>
+      <label class="inline wow"><input type="checkbox" id="coupangWow" ${settings.coupangWow ? 'checked' : ''}>我是酷澎 WOW 會員（酷澎不算運費）</label>
       <table class="costtable"><thead><tr><th>平台</th><th>單買運費</th><th>滿多少免運</th><th>信用卡／點數回饋</th></tr></thead><tbody>
       ${P_KEYS.map(k => `<tr><td>${esc(PLATFORMS[k].name)}</td>
         <td>$ <input type="number" min="0" data-cost="${k}" data-f="fee" value="${esc(settings.cost[k].fee)}" placeholder="例如 60"></td>
@@ -430,7 +454,18 @@ function renderControls() {
     settings.shopeeMall = e.target.checked; save();
     if (state.kw && settings.platforms.shopee) runPlatform('shopee', state.kw, state.token);
   });
-  $('#exclude').addEventListener('input', e => { settings.exclude = e.target.value; save(); });
+  $('#exclude').addEventListener('input', e => {
+    settings.exclude = e.target.value; save();
+    $('#controls').querySelectorAll('[data-ex]').forEach(b => b.classList.toggle('on', exWords().includes(b.dataset.ex)));
+  });
+  $('#controls').querySelectorAll('[data-ex]').forEach(b => b.addEventListener('click', () => {
+    const w = exWords(), x = b.dataset.ex;
+    settings.exclude = (w.includes(x) ? w.filter(t => t !== x) : [...w, x]).join(' ');
+    $('#exclude').value = settings.exclude;
+    b.classList.toggle('on', !w.includes(x));
+    save();
+  }));
+  $('#coupangWow').addEventListener('change', e => { settings.coupangWow = e.target.checked; save(); });
   $('#metric').addEventListener('change', e => { settings.metric = e.target.value; save(); });
 }
 function renderHistory() {
@@ -470,7 +505,7 @@ function render() {
 
   // 各平台最划算
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
-  const costNote = i => [i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : ''].filter(Boolean);
+  const costNote = i => [i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
   const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
       const p = PLATFORMS[k], b = byPlat[k][0], r = state.res[k];
@@ -507,7 +542,18 @@ function render() {
     if (unconv) facts.push(`有 ${unconv} 筆商品名稱看不出數量，沒有列入比較（列在表格最下面，可以手動填數量）。`);
     const sus = items.filter(i => i.sus && i.mv != null).length;
     if (sus) facts.push(`有 ${sus} 筆價格比行情便宜一半以上、數量寫成範圍，或是蝦皮多規格，<b>先不選為最划算</b>（表格裡標 ⚠；確認後點數量修正，就會列入比較）。`);
-    if (net) facts.push('已把你填的運費和回饋算進去（到手價）；折價券沒有算。');
+    if (net) facts.push(`已把你填的運費和回饋算進去（到手價）${settings.coupangWow ? '，酷澎以 WOW 會員不算運費' : ''}；折價券沒有算。`);
+    // 湊免運：一次買幾組到門檻後，有沒有比目前最划算更便宜
+    if (winner) {
+      const b = items.filter(i => i.bundleMv != null && !i.sus && i.bundleMv < winner.mv).sort((a, c) => a.bundleMv - c.bundleMv)[0];
+      if (b) {
+        const bd = b.cost.bundle;
+        const who = b === winner ? '上面最划算的這件' : `${esc(PLATFORMS[b.platform].name)}「${esc(b.name.slice(0, 30))}${b.name.length > 30 ? '…' : ''}」`;
+        facts.push(`💡 <b>湊免運更省</b>：${who}一次買 <b>${bd.n} 組</b>（共 ${money(bd.total)}，到免運門檻），每組到手 ${money(bd.each)}，${esc(M.label)} <b>${fmtM(b.bundleMv)}</b>，比單買的最划算（${fmtM(winner.mv)}）再便宜約 ${Math.round((1 - b.bundleMv / winner.mv) * 100)}%。用得完再買。`);
+      }
+    }
+    const exN = excludedCount();
+    if (exN) facts.push(`依排除字（${esc(settings.exclude)}）隱藏了 ${exN} 筆。`);
     // 價格紀錄：跟以前查的比（以售價計）
     const done = P_KEYS.every(k => state.res[k].status !== 'loading');
     const cur = done ? lowFrom({ M, byPlat }) : null;
@@ -610,6 +656,17 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '1.5.0', d: '2026-12-04', items: [
+    { t: '湊免運試算',
+      how: '先在「💰 我的省錢設定」填好運費（可以按一鍵填入）。沒到免運門檻的商品，到手價下面會寫「買 2 組免運，每組 $X」；如果湊免運之後比目前的最划算還便宜，「重點」會出現 💡 湊免運更省，告訴你買幾組、每組到手多少。最多算到 5 組。',
+      why: '單買一件要付運費，到手價看起來偏貴，但常買的東西一次買 2～3 組湊到免運，平均下來可能反而最便宜。之前只寫「差 $X 免運」，要自己算。' },
+    { t: '酷澎 WOW 會員開關',
+      how: '在「💰 我的省錢設定」裡勾「我是酷澎 WOW 會員」，酷澎的商品就不加運費。不用再手動把酷澎運費改成 0，按一鍵填入也不會蓋掉。',
+      why: 'WOW 會員買酷澎大多免運。之前一律用非會員的「滿 $490 免運」算，會員看到的酷澎到手價會偏貴、選錯平台。' },
+    { t: '排除字快速按鈕',
+      how: '「排除字」輸入框旁邊多了「二手、福利品、展示品、拆封、試用、隨身」幾個按鈕，點一下就加入（變紅色劃線），再點一下取消。也可以照常自己打字，用空格分開。「重點」會告訴你排除了幾筆。',
+      why: '有些商品便宜是因為是二手、福利品或試用包，不是你要的東西，卻會被選成最划算。⚠ 只抓得到價格明顯不合理的，這種要靠排除字。' },
+  ] },
   { v: '1.4.0', d: '2026-12-04', items: [
     { t: '省錢設定可以一鍵填入建議運費',
       how: '點搜尋框下面的「💰 我的省錢設定」→ 按「一鍵填入建議運費（超商取貨）」，會自動填好四個平台的運費和免運門檻（momo 滿$290、PChome 滿$350、酷澎 滿$490、蝦皮 滿$199）。填好後還是可以自己改；酷澎 WOW 會員請把酷澎運費改成 0。不想算運費就按「清空運費」。',
