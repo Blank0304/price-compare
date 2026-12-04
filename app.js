@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax } from './parsers.js?v=1.6.0';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.0.0';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '2.0.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -20,6 +20,8 @@ const settings = Object.assign({
 // 排除字的快速按鈕（點一下加入／移除）
 const EXCLUDE_QUICK = ['二手', '福利品', '展示品', '拆封', '試用', '隨身'];
 // 我的省錢設定：各平台單買運費、滿多少免運、信用卡/點數回饋%（留空＝不算）
+// 新加的平台（屈臣氏、康是美、寶雅）預設勾選
+P_KEYS.forEach(k => { if (!(k in settings.platforms)) settings.platforms[k] = true; });
 settings.cost ||= {};
 P_KEYS.forEach(k => { settings.cost[k] = Object.assign({ fee: '', free: '', rebate: '' }, settings.cost[k]); });
 // 「一鍵填入」的建議值：超商取貨、非付費會員（2026/12 查證；平台常改，要定期更新）
@@ -115,6 +117,7 @@ async function fetchPlatform(key, kw, { allowTab = true, onMsg = () => {}, alive
     await new Promise(s => setTimeout(s, 300 + Math.random() * 700));
     items = all[key] || [];
   } else {
+    if (p.minBridge && newer(p.minBridge, bridge.version || '0')) return { items: [], flags: { needBridge: true } };
     const urls = p.requests(kw, settings);
     for (let i = 0; i < urls.length; i++) {
       let res = await bridge.request(urls[i], 'direct');
@@ -131,7 +134,35 @@ async function fetchPlatform(key, kw, { allowTab = true, onMsg = () => {}, alive
     }
   }
   const seen = new Set();
-  return { items: items.filter(it => !seen.has(it.id) && seen.add(it.id)), flags };
+  items = items.filter(it => !seen.has(it.id) && seen.add(it.id));
+  if (key === 'shopee' && allowTab) items = await expandShopeeVariants(items, kw, onMsg, alive);
+  return { items, flags };
+}
+
+// 蝦皮多規格：搜尋結果只有「最低價～最高價」，到商品頁 API 讀每個規格的價格，拆成一個規格一筆
+// 只讀符合條件的前 8 筆、一筆一筆慢慢讀；蝦皮回錯誤就停（避免被當成機器人）
+const SHOPEE_DETAIL_MAX = 8;
+async function expandShopeeVariants(items, kw, onMsg, alive) {
+  if (MOCK || newer('1.1.0', bridge.version || '0')) return items;
+  const targets = items.filter(it => it.priceRange && !filterReason(it, kw)).slice(0, SHOPEE_DETAIL_MAX);
+  if (!targets.length) return items;
+  const expanded = new Map();
+  for (let n = 0; n < targets.length; n++) {
+    if (!alive()) break;
+    const it = targets[n];
+    onMsg(`讀取多規格價格 ${n + 1}/${targets.length}…`);
+    const [shopid, itemid] = it.id.split('_');
+    const res = await bridge.request(shopeeDetailUrl(shopid, itemid), 'direct');
+    const models = res.ok && res.status < 400 ? parseShopeeModels(res.text) : null;
+    if (!models) break;
+    if (models.length) expanded.set(it.id, models.map(m => ({
+      ...it, id: `${it.id}_${m.id}`, name: `${it.name}【${m.name}】`, price: m.price, origPrice: null,
+      priceRange: false, variant: m.name, baseName: it.name, qtyText: variantQtyText(m.name, it.name),
+      tags: [...(it.tags || []), '已拆成各規格'],
+    })));
+    await new Promise(s => setTimeout(s, 350));
+  }
+  return items.flatMap(it => expanded.get(it.id) || [it]);
 }
 
 async function runPlatform(key, kw, token) {
@@ -144,8 +175,8 @@ async function runPlatform(key, kw, token) {
     r.items = out.items; r.flags = out.flags;
     if (r.items.length) { r.status = 'ok'; r.msg = `找到 ${r.items.length} 筆`; }
     else {
-      r.status = r.flags?.needLogin || r.flags?.blocked || r.flags?.error ? 'err' : 'ok';
-      r.msg = r.flags?.needLogin ? '要先登入蝦皮' : r.flags?.blocked ? '被網站擋住了' : r.flags?.error ? `讀取失敗（${r.flags.error}）` : '沒有找到商品';
+      r.status = r.flags?.needLogin || r.flags?.blocked || r.flags?.error || r.flags?.needBridge ? 'err' : 'ok';
+      r.msg = r.flags?.needBridge ? '要先更新連線元件（網頁最上面有按鈕）' : r.flags?.needLogin ? '要先登入蝦皮' : r.flags?.blocked ? '被網站擋住了' : r.flags?.error ? `讀取失敗（${r.flags.error}）` : '沒有找到商品';
     }
   } catch (e) {
     if (token !== state.token) return;
@@ -166,7 +197,7 @@ async function search(kw) {
   const token = state.token;
   P_KEYS.forEach(k => { if (!settings.platforms[k]) Object.assign(state.res[k], { status: 'off', items: [], msg: '未勾選' }); });
   await Promise.all(P_KEYS.filter(k => settings.platforms[k]).map(k => runPlatform(k, kw, token)));
-  if (token === state.token) { recordPrice(kw, state.res); render(); renderWatch(); }
+  if (token === state.token) { recordPrice(kw, state.res); render(); renderWatch(); if (!cartState.running) renderCart(); }
 }
 
 // ---------- 換算與分析 ----------
@@ -174,8 +205,10 @@ const itemKey = it => it.platform + ':' + it.id;
 function enrich(it) {
   const ov = overrides[itemKey(it)];
   // PChome 多規格同價：用範圍裡最多的數量算（例如 15~30包 → 30包）
-  const q = parseQty(ov || (it.rangeMax ? useRangeMax(it.name) : it.name));
+  // 蝦皮拆開的規格用規格名算數量（qtyText），看不出來才用商品名
+  const q = parseQty(ov || it.qtyText || (it.rangeMax ? useRangeMax(it.name) : it.baseName || it.name));
   if (!ov && it.rangeMax) q.label += '（選最多的規格）';
+  if (!ov && it.variant && !it.qtyText) q.uncertain = true; // 規格名看不出數量，不能用商品名硬算
   // 酷澎會自己標「$1.93/10張」，名稱看不出抽數時用它反推
   const h = it.unitHint;
   if (!ov && h && h.price && it.price) {
@@ -237,8 +270,10 @@ function decideMetric(items) {
   const share = f => items.filter(f).length / n;
   const unitCount = {};
   items.forEach(i => { if (i.q.unit !== '件') unitCount[i.q.unit] = (unitCount[i.q.unit] || 0) + 1; });
-  const domUnit = Object.entries(unitCount).sort((a, b) => b[1] - a[1])[0]?.[0] || '件';
+  let domUnit = Object.entries(unitCount).sort((a, b) => b[1] - a[1])[0]?.[0] || '件';
   let m = settings.metric;
+  // 自選單位（例如「u:片」＝每片多少錢）
+  if (m.startsWith('u:')) { domUnit = m.slice(2); m = 'unit'; }
   if (m === 'auto') {
     m = share(i => i.q.totalSheets) >= 0.5 ? 'sheets'
       : share(i => i.q.totalMl) >= 0.5 ? 'ml'
@@ -270,10 +305,12 @@ function analyze(resMap, kw) {
   });
   // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
   // 手動修正過數量的視為已確認
+  // 行情用「售價」算的單價比（不含運費），不然小包裝加了運費會把行情拉高，整箱反而被誤判成太便宜
+  const rawMv = i => (i.mv == null ? null : M.value({ ...i, pay: i.price }));
   const withMv = items.filter(i => i.mv != null);
-  const medAll = withMv.length >= 5 ? median(withMv.map(i => i.mv)) : null;
+  const medAll = withMv.length >= 5 ? median(withMv.map(rawMv)) : null;
   items.forEach(i => {
-    i.odd = !i.edited && !!medAll && i.mv != null && i.mv < medAll * 0.5;
+    i.odd = !i.edited && !!medAll && i.mv != null && rawMv(i) < medAll * 0.5;
     i.sus = !i.edited && (i.odd || i.q.uncertain || !!i.priceRange);
   });
   const byPlat = {};
@@ -316,6 +353,18 @@ function recordPrice(kw, resMap) {
   return e;
 }
 const logOf = kw => store.get('pricelog', {})[normKw(kw)] || [];
+// 價格走勢小圖：最低點標綠色、最新一點標深色；少於 2 筆不畫
+function spark(log, { w = 160, h = 36 } = {}) {
+  const pts = log.slice(-30);
+  if (pts.length < 2) return '';
+  const vs = pts.map(e => e.low.mv), min = Math.min(...vs), max = Math.max(...vs), span = max - min || 1;
+  const x = i => (4 + i * (w - 8) / (pts.length - 1)).toFixed(1), y = v => (h - 4 - (v - min) / span * (h - 8)).toFixed(1);
+  const iMin = vs.indexOf(min), iLast = vs.length - 1;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="價格走勢，最低 ${min}">
+    <polyline fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" points="${vs.map((v, i) => `${x(i)},${y(v)}`).join(' ')}"/>
+    <circle cx="${x(iMin)}" cy="${y(min)}" r="3" fill="#1e9e6a"><title>最低 ${mmdd(pts[iMin].d)}</title></circle>
+    <circle cx="${x(iLast)}" cy="${y(vs[iLast])}" r="2.6" fill="#333"><title>最新 ${mmdd(pts[iLast].d)}</title></circle></svg>`;
+}
 
 // ---------- 追蹤清單 ----------
 let watch = store.get('watch', []); // [{ kw, target }]
@@ -368,6 +417,7 @@ function renderWatch() {
       <td><button class="link" data-wsearch="${esc(w.kw)}">${esc(w.kw)}</button></td>
       <td>${last ? `${esc(last.label)} <b>${fmt(last, last.low.mv)}</b> ${change}<div class="sub2">${esc(PLATFORMS[last.low.p]?.name || '')}・${mmdd(last.d)}</div>` : '<span class="sub2">還沒有紀錄</span>'}</td>
       <td>${minEver && log.length > 1 ? `${fmt(minEver, minEver.low.mv)}<div class="sub2">${mmdd(minEver.d)}</div>` : '<span class="sub2">—</span>'}</td>
+      <td class="wspark">${last ? spark(log.filter(e => e.m === last.m), { w: 110, h: 28 }) : ''}</td>
       <td>${w.target != null ? `${last ? money(w.target, last.digits) : w.target}${hit ? '<div class="hitnote">✅ 到價了</div>' : ''}` : '<span class="sub2">未設定</span>'}</td>
       <td class="wact"><button class="link" data-wedit="${esc(w.kw)}" data-label="${esc(last?.label || '單價')}">改目標</button> <button class="link" data-wdel="${esc(w.kw)}">移除</button></td>
     </tr>`;
@@ -376,12 +426,125 @@ function renderWatch() {
     <div class="watchhead"><b>⭐ 追蹤清單</b>
       <button type="button" id="wcheck" ${watchState.running ? 'disabled' : ''}>${watchState.running ? '檢查中…' : '全部重新檢查'}</button>
       <span class="sub2">${esc(watchState.msg)}${watchState.msg ? '・' : ''}每天第一次打開網頁會自動檢查；自動檢查不會開背景分頁，所以酷澎、蝦皮偶爾會漏掉。</span></div>
-    <div class="tablecard"><table class="wtable"><thead><tr><th>商品</th><th>最近最低</th><th>看過最低</th><th>目標</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="tablecard"><table class="wtable"><thead><tr><th>商品</th><th>最近最低</th><th>看過最低</th><th>走勢</th><th>目標</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   </div>`;
   $('#wcheck')?.addEventListener('click', checkWatch);
   el.querySelectorAll('[data-wsearch]').forEach(b => b.addEventListener('click', () => { $('#kw').value = b.dataset.wsearch; search(b.dataset.wsearch); }));
   el.querySelectorAll('[data-wedit]').forEach(b => b.addEventListener('click', () => editWatch(b.dataset.wedit, b.dataset.label)));
   el.querySelectorAll('[data-wdel]').forEach(b => b.addEventListener('click', () => { if (confirm(`不再追蹤「${b.dataset.wdel}」？（價格紀錄會保留）`)) unwatch(b.dataset.wdel); }));
+}
+
+// ---------- 購物清單湊免運：好幾樣東西，算在哪個平台一起買（或分開買）總價最低 ----------
+let cart = store.get('cart', []); // [{ kw, qty }]
+const cartState = { running: false, msg: '', result: null };
+const cartCache = new Map(); // 關鍵字 → resMap（這次打開網頁期間重複用）
+function addToCart(kw, qty = 1) {
+  kw = kw.trim();
+  if (!kw) return;
+  const c = cart.find(x => normKw(x.kw) === normKw(kw));
+  if (c) c.qty += qty; else cart.push({ kw, qty });
+  store.set('cart', cart); cartState.result = null; renderCart();
+}
+// 份量：依比較基準取「總共多少」（抽數、ml、g、個數；只看售價時＝1 件）
+const amountOf = (i, M) => ({ sheets: i.q.totalSheets, ml: i.q.totalMl, g: i.q.totalG, unit: i.q.unit === M.domUnit ? i.q.count : null }[M.m] ?? (M.m === 'price' ? 1 : null));
+// 每個平台挑一件：份量跟「一般常見的份量」（中位數）差不多（一半～兩倍）裡單價最低的，避免拿整箱跟一包比總價
+function pickForCart(A) {
+  const amounts = A.items.filter(i => !i.sus && i.mv != null).map(i => amountOf(i, A.M)).filter(Boolean);
+  const ref = amounts.length ? median(amounts) : null;
+  const picks = {};
+  P_KEYS.forEach(k => {
+    const list = A.byPlat[k].filter(i => !i.sus);
+    if (!list.length) return;
+    const near = ref ? list.filter(i => { const a = amountOf(i, A.M); return a && a >= ref / 2 && a <= ref * 2; }) : [];
+    picks[k] = (near.length ? near : list)[0];
+  });
+  return picks;
+}
+// 一個平台買一批東西的運費：有填省錢設定才算；全部都標免運就不加；滿門檻免運
+function shipFor(k, picked) {
+  const c = settings.cost[k] || {};
+  const fee = k === 'coupang' && settings.coupangWow ? 0 : +c.fee || 0, free = +c.free || 0, rebate = +c.rebate || 0;
+  const sub = picked.reduce((s, x) => s + x.it.price * x.qty, 0);
+  const allFree = picked.every(x => (x.it.tags || []).some(t => /免運/.test(t)));
+  const ship = fee && !allFree && !(free && sub >= free) ? fee : 0;
+  const back = Math.round(sub * rebate) / 100;
+  return { sub, ship, back, total: sub + ship - back, gap: ship && free ? free - sub : 0 };
+}
+async function runCart() {
+  if (cartState.running || !cart.length) return;
+  if (!MOCK && !(await waitForBridge())) { cartState.msg = '還沒偵測到連線元件'; renderCart(); return; }
+  cartState.running = true; cartState.result = null;
+  const rows = [];
+  for (const [n, c] of cart.entries()) {
+    cartState.msg = `搜尋中 ${n + 1}/${cart.length}：${c.kw}`; renderCart();
+    let resMap = normKw(c.kw) === normKw(state.kw) && P_KEYS.every(k => state.res[k].status !== 'loading') ? state.res : cartCache.get(normKw(c.kw));
+    if (!resMap) {
+      resMap = {};
+      await Promise.all(P_KEYS.filter(k => settings.platforms[k]).map(async k => {
+        try { resMap[k] = await fetchPlatform(k, c.kw, { allowTab: true }) || { items: [] }; } catch { resMap[k] = { items: [] }; }
+      }));
+      cartCache.set(normKw(c.kw), resMap);
+    }
+    const A = analyze(resMap, c.kw);
+    rows.push({ ...c, M: A.M, picks: pickForCart(A) });
+  }
+  const plats = P_KEYS.filter(k => settings.platforms[k]);
+  // 方案一：全部在同一個平台買
+  const single = plats.map(k => {
+    const picked = rows.filter(r => r.picks[k]).map(r => ({ it: r.picks[k], qty: r.qty }));
+    return { k, missing: rows.length - picked.length, ...shipFor(k, picked) };
+  });
+  const full = single.filter(s => !s.missing && s.sub).sort((a, b) => a.total - b.total);
+  // 方案二：每樣挑最便宜的平台（再試著把同平台的湊在一起算運費）
+  const split = {};
+  rows.forEach(r => {
+    const best = plats.filter(k => r.picks[k]).sort((a, b) => r.picks[a].price - r.picks[b].price)[0];
+    if (best) (split[best] ||= []).push({ it: r.picks[best], qty: r.qty, kw: r.kw });
+  });
+  const splitPlan = Object.entries(split).map(([k, picked]) => ({ k, picked, ...shipFor(k, picked) }));
+  const splitTotal = splitPlan.reduce((s, p) => s + p.total, 0);
+  const splitMissing = rows.filter(r => !plats.some(k => r.picks[k])).length;
+  cartState.result = { rows, plats, single, full, splitPlan, splitTotal, splitMissing, net: useNet() };
+  cartState.running = false; cartState.msg = '';
+  renderCart();
+}
+function renderCart() {
+  const el = $('#cart');
+  if (!el) return;
+  const R = cartState.result;
+  let resultHtml = '';
+  if (R) {
+    const f = v => money(v);
+    const best = R.full[0];
+    const advice = [];
+    if (best) advice.push(`一次買齊最省：<b>${esc(PLATFORMS[best.k].name)}</b> 共 <b>${f(best.total)}</b>${best.ship ? `（含運 ${f(best.ship)}${best.gap > 0 ? `，再買 ${f(best.gap)} 就免運` : ''}）` : R.net ? '（免運）' : ''}`);
+    else advice.push('沒有一個平台買得齊全部，可以看下面分開買的方案。');
+    if (R.splitPlan.length > 1 && (!best || R.splitTotal < best.total)) advice.push(`分開買更省：${R.splitPlan.map(p => `${esc(PLATFORMS[p.k].name)} 買 ${p.picked.map(x => esc(x.kw)).join('、')}`).join('；')}，共 <b>${f(R.splitTotal)}</b>${best ? `，比一次買齊省 ${f(best.total - R.splitTotal)}` : ''}${R.splitMissing ? `（有 ${R.splitMissing} 樣哪裡都沒找到）` : ''}。`);
+    else if (best && R.splitPlan.length > 1) advice.push(`分開買要 ${f(R.splitTotal)}，運費加起來反而比較貴，建議一次買齊。`);
+    if (!R.net) advice.push('<span class="sub2">還沒填「💰 我的省錢設定」，所以總價沒算運費；填了才算得出湊免運。</span>');
+    resultHtml = `<ul class="facts">${advice.map(a => `<li>${a}</li>`).join('')}</ul>
+      <div class="tablecard"><table class="spec cartt"><thead><tr><th>商品</th>${R.plats.map(k => `<th class="num" style="color:${PLATFORMS[k].color}">${esc(PLATFORMS[k].name)}</th>`).join('')}</tr></thead><tbody>
+      ${R.rows.map(r => {
+        const prices = R.plats.map(k => r.picks[k]?.price).filter(Boolean), min = Math.min(...prices);
+        return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(i.price * r.qty)}</a><div class="sub2">${esc(i.q.label)}</div></td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
+      }).join('')}
+      <tr class="sum"><td>小計</td>${R.single.map(s => `<td class="num">${s.sub ? f(s.sub) : '—'}${s.missing ? `<div class="sub2">缺 ${s.missing} 樣</div>` : ''}</td>`).join('')}</tr>
+      ${R.net ? `<tr class="sum"><td>運費／回饋</td>${R.single.map(s => `<td class="num sub2">${s.sub ? (s.ship ? `+${f(s.ship)}` : '免運') + (s.back ? `<br>−${money(s.back, 1)}` : '') + (s.gap > 0 ? `<br>差 ${f(s.gap)} 免運` : '') : ''}</td>`).join('')}</tr>` : ''}
+      <tr class="sum total"><td>總計</td>${R.single.map(s => `<td class="num ${best && s === best ? 'cheap' : ''}"><b>${s.sub ? f(s.total) : '—'}</b></td>`).join('')}</tr>
+      </tbody></table></div>
+      <div class="sub2">每個平台挑的是「一般常見份量」（一半～兩倍）裡單價最低的那件，份量寫在價格下面；那個平台沒有這種份量時，改挑單價最低的。點價格可以去賣場。折價券沒有算。</div>`;
+  }
+  el.innerHTML = `<details class="card cartcard" ${cart.length ? 'open' : ''}><summary><b>🛒 購物清單湊免運</b> <span class="sub2">${cart.length ? `${cart.length} 樣` : '把要一起買的東西加進來，算在哪裡一起買最便宜'}</span></summary>
+    <form id="cartForm" class="cartform"><input type="text" id="cartKw" placeholder="商品關鍵字，例如：舒潔 袖珍包" size="22"> ×<input type="number" id="cartQty" value="1" min="1" max="20"> <button type="submit">加入</button>
+      ${state.kw && !cart.some(c => normKw(c.kw) === normKw(state.kw)) ? `<button type="button" class="link" id="cartAddCur">加入目前搜尋「${esc(state.kw)}」</button>` : ''}</form>
+    ${cart.length ? `<div class="cartlist">${cart.map((c, i) => `<span class="citem">${esc(c.kw)} ×<input type="number" min="1" max="20" value="${c.qty}" data-cqty="${i}"><button type="button" class="link" data-cdel="${i}" title="移除">✕</button></span>`).join('')}</div>
+      <button type="button" id="cartRun" ${cartState.running ? 'disabled' : ''}>${cartState.running ? '比較中…' : '開始比較'}</button> <span class="sub2">${esc(cartState.msg)}</span>` : ''}
+    ${resultHtml}</details>`;
+  $('#cartForm').addEventListener('submit', e => { e.preventDefault(); addToCart($('#cartKw').value, Math.max(1, +$('#cartQty').value || 1)); });
+  $('#cartAddCur')?.addEventListener('click', () => addToCart(state.kw));
+  $('#cartRun')?.addEventListener('click', runCart);
+  el.querySelectorAll('[data-cqty]').forEach(inp => inp.addEventListener('change', () => { cart[+inp.dataset.cqty].qty = Math.max(1, +inp.value || 1); store.set('cart', cart); cartState.result = null; renderCart(); }));
+  el.querySelectorAll('[data-cdel]').forEach(b => b.addEventListener('click', () => { cart.splice(+b.dataset.cdel, 1); store.set('cart', cart); cartState.result = null; renderCart(); }));
 }
 
 // ---------- 同規格比價：同樣份量在各平台的最低價 ----------
@@ -409,11 +572,42 @@ function specGroups(items, M) {
     .sort((a, b) => Object.keys(b.cells).length - Object.keys(a.cells).length || a.size - b.size).slice(0, 10);
 }
 
+// 分享用的文字：各平台最划算＋連結（傳到 LINE 或複製）
+function buildShareText({ M, byPlat, winner, net }) {
+  const f = v => money(v, M.digits);
+  const d = new Date();
+  const lines = [`【比價小幫手】${state.kw}（${d.getMonth() + 1}/${d.getDate()}，依${M.label}${net ? '・到手價' : ''}）`];
+  if (winner) lines.push(`🏆 最划算：${PLATFORMS[winner.platform].name} ${M.m === 'price' ? '' : M.label + ' '}${f(winner.mv)}（${winner.q.label}，${money(winner.price)}）`, winner.url);
+  P_KEYS.filter(k => settings.platforms[k] && byPlat[k][0] && byPlat[k][0] !== winner).forEach(k => {
+    const b = byPlat[k][0];
+    lines.push(`・${PLATFORMS[k].name}：${f(b.mv)}（${b.q.label}，${money(b.price)}）${b.url}`);
+  });
+  lines.push('', `自己查：${location.origin}${location.pathname}?q=${encodeURIComponent(state.kw)}`);
+  return lines.join('\n');
+}
+
 // 標籤顏色：預購＝橘色提醒，折扣/免運/折價券＝綠色
 const tagCls = t => /預購/.test(t) ? 'w' : /折|免運|贈|送/.test(t) ? 'p' : '';
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 
 // ---------- 畫面 ----------
+// 比較基準選單：固定選項＋「每片／每顆／每捲…」（搜尋結果裡出現過的單位才列出）
+let seenUnits = [];
+function metricOptions() {
+  const units = [...new Set([...seenUnits, ...(settings.metric.startsWith('u:') ? [settings.metric.slice(2)] : [])])];
+  const opts = [['auto', '自動判斷'], ['sheets', '每100抽（面紙）'], ['unit', '每單位（自動選最常見的）'], ['ml', '每100ml'], ['g', '每100g'],
+    ...units.map(u => [`u:${u}`, `每${u}`]), ['price', '只看售價']];
+  return opts.map(([v, t]) => `<option value="${esc(v)}" ${settings.metric === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+function refreshMetricOptions(items) {
+  const cnt = {};
+  items.forEach(i => { if (i.q.unit !== '件') cnt[i.q.unit] = (cnt[i.q.unit] || 0) + 1; });
+  const units = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
+  if (units.join() === seenUnits.join()) return;
+  seenUnits = units;
+  const sel = $('#metric');
+  if (sel && document.activeElement !== sel) sel.innerHTML = metricOptions();
+}
 function renderControls() {
   $('#controls').innerHTML = `
     <div class="chips">${P_KEYS.map(k => `<label class="chip" style="--pc:${PLATFORMS[k].color}"><input type="checkbox" data-plat="${k}" ${settings.platforms[k] ? 'checked' : ''}><span class="dot" style="background:${PLATFORMS[k].color}"></span>${esc(PLATFORMS[k].name)}</label>`).join('')}</div>
@@ -422,14 +616,12 @@ function renderControls() {
     <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
     <span class="inline excl">排除字 <input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="18">
       <span class="quick">${EXCLUDE_QUICK.map(w => `<button type="button" data-ex="${esc(w)}" class="${exWords().includes(w) ? 'on' : ''}">${esc(w)}</button>`).join('')}</span></span>
-    <label class="inline">比較基準 <select id="metric">
-      ${[['auto', '自動判斷'], ['sheets', '每100抽（面紙）'], ['unit', '每單位（包/瓶/個…）'], ['ml', '每100ml'], ['g', '每100g'], ['price', '只看售價']].map(([v, t]) => `<option value="${v}" ${settings.metric === v ? 'selected' : ''}>${t}</option>`).join('')}
-    </select></label>
+    <label class="inline">比較基準 <select id="metric">${metricOptions()}</select></label>
     <details class="costbox"><summary>💰 我的省錢設定（算到手價）<span id="costOn">${useNet() ? '・已啟用' : ''}</span></summary>
       <div class="sub2">依你自己的情況填，只存在這個瀏覽器，留空就不算。商品有標「免運」的不加運費；折價券因人而異，不算進去。</div>
       <div class="presetbar"><button type="button" id="costPreset">一鍵填入建議運費（超商取貨）</button>
         <button type="button" class="link" id="costClear">清空運費</button>
-        <span class="sub2">建議值是 ${COST_PRESET.checked} 查的各平台一般規則（非付費會員），只會填運費和門檻，不會動你的回饋 %。有免運券或活動時以結帳頁為準。</span></div>
+        <span class="sub2">建議值是 ${COST_PRESET.checked} 查的各平台一般規則（非付費會員），只會填運費和門檻，不會動你的回饋 %。屈臣氏、康是美、寶雅還沒有建議值，請看結帳頁自己填。有免運券或活動時以結帳頁為準。</span></div>
       <label class="inline wow"><input type="checkbox" id="coupangWow" ${settings.coupangWow ? 'checked' : ''}>我是酷澎 WOW 會員（酷澎不算運費）</label>
       <table class="costtable"><thead><tr><th>平台</th><th>單買運費</th><th>滿多少免運</th><th>信用卡／點數回饋</th></tr></thead><tbody>
       ${P_KEYS.map(k => `<tr><td>${esc(PLATFORMS[k].name)}</td>
@@ -497,6 +689,7 @@ function render() {
   }
   const { items, M, byPlat, bests, winner } = analyze(state.res, state.kw);
   const net = useNet();
+  refreshMetricOptions(items);
 
   // 狀態列
   const statusHtml = `<div class="status">${P_KEYS.map(k => {
@@ -585,7 +778,7 @@ function render() {
       facts.push(`上次查（${mmdd(prev.d)}）最低 ${f(prev.low.mv)}，現在 ${f(cur.low.mv)}：${pct < 0 ? `<b class="down">便宜 ${-pct}%</b>` : pct > 0 ? `<b class="up">貴了 ${pct}%</b>` : '一樣'}${net ? '（以售價計）' : ''}。`);
       if (cur.low.mv <= low.low.mv) facts.push('🎉 這是你查過<b>最便宜</b>的一次。');
       else facts.push(`你查過最便宜的是 ${mmdd(low.d)} 在 ${esc(PLATFORMS[low.low.p]?.name || '')}：${f(low.low.mv)}。`);
-      histHtml = `<div class="hist">價格紀錄（${esc(M.label)}・售價）：${[...log.slice(-8)].map(e => `<span>${mmdd(e.d)} <b>${f(e.low.mv)}</b></span>`).join('')}</div>`;
+      histHtml = `<div class="hist">價格紀錄（${esc(M.label)}・售價）：${spark(log, { w: 220, h: 44 })}<br>${[...log.slice(-8)].map(e => `<span>${mmdd(e.d)} <b>${f(e.low.mv)}</b></span>`).join('')}</div>`;
     }
     analysisHtml = `<h2 class="sec">價格分析</h2>
     <div class="analysis">
@@ -649,11 +842,21 @@ function render() {
   const w = watchOf(state.kw);
   const watchBtn = bests.length ? `<div class="watchbar">${w
     ? `★ 已在追蹤清單${w.target != null ? `（目標 ${esc(M.label)} ${money(w.target, M.digits)}）` : ''} <button class="link" id="wEdit">改目標價</button>`
-    : `<button type="button" id="wAdd">⭐ 追蹤「${esc(state.kw)}」的價格</button> <span class="sub2">之後每天打開網頁會自動檢查，降到目標價會標出來</span>`}</div>` : '';
+    : `<button type="button" id="wAdd">⭐ 追蹤「${esc(state.kw)}」的價格</button> <span class="sub2">之後每天打開網頁會自動檢查，降到目標價會標出來</span>`}
+    <span class="sharebar">${cart.some(c => normKw(c.kw) === normKw(state.kw)) ? '<span class="sub2">🛒 已在購物清單</span>' : '<button type="button" id="cartAdd">🛒 加入購物清單</button>'} <button type="button" id="shareLine">💬 傳到 LINE</button> <button type="button" class="link" id="shareCopy">複製比價結果</button></span></div>` : '';
 
   el.innerHTML = statusHtml + filteredHtml + watchBtn + bestHtml + analysisHtml + specHtml + tableHtml;
   $('#wAdd')?.addEventListener('click', () => editWatch(state.kw, M.label));
   $('#wEdit')?.addEventListener('click', () => editWatch(state.kw, M.label));
+  $('#cartAdd')?.addEventListener('click', () => { addToCart(state.kw); render(); $('#cart').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+  const shareText = () => buildShareText({ M, byPlat, winner, net });
+  $('#shareLine')?.addEventListener('click', () => window.open(`https://line.me/R/share?text=${encodeURIComponent(shareText())}`, '_blank', 'noopener'));
+  $('#shareCopy')?.addEventListener('click', async e => {
+    const b = e.target;
+    try { await navigator.clipboard.writeText(shareText()); b.textContent = '✅ 已複製，可以貼到 LINE'; }
+    catch { prompt('複製下面的文字：', shareText()); }
+    setTimeout(() => { b.textContent = '複製比價結果'; }, 2500);
+  });
 
   el.querySelectorAll('[data-filtered]').forEach(b => b.addEventListener('click', () => {
     state.filteredOpen = state.filteredOpen === b.dataset.filtered ? null : b.dataset.filtered; render();
@@ -677,6 +880,27 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.0.0', d: '2026-12-04', items: [
+    { t: '新增屈臣氏、康是美、寶雅',
+      how: '網頁上方會出現「連線元件有新版本」，點「點這裡更新」→ 在跳出的頁面按「更新」，再重新整理這頁。之後搜尋就會一起比 7 個平台。不想比的平台可以在搜尋框下面取消勾選。屈臣氏偶爾會在背景開一個分頁讀資料，讀完會自動關掉。',
+      why: '日用品、保養品常常是藥妝店比較便宜，尤其有買一送一的時候。屈臣氏的「買一送一」會顯示在商品標籤上，但還沒有算進單價，記得自己除以 2。' },
+    { t: '蝦皮多規格拆開比',
+      how: '不用做任何事（要先更新連線元件）。蝦皮一個賣場有好幾種規格（例如 15包／30包）時，會讀出每個規格各自的價格，拆成一個規格一筆來比，商品名稱後面會寫【規格名稱】。為了不被蝦皮擋，只讀符合條件的前 8 個多規格商品。',
+      why: '之前蝦皮多規格只拿得到「最低價」，對不上是哪個規格，只能標 ⚠ 不列入比較，蝦皮常常因此比不到。' },
+    { t: '購物清單湊免運',
+      how: '搜尋後按「🛒 加入購物清單」，或在追蹤清單下面的「🛒 購物清單湊免運」直接打關鍵字和數量加入。加好幾樣之後按「開始比較」，會列出每個平台各買一份要多少錢、加上運費的總計，並告訴你一次在哪裡買齊最省，或是分開買更省。要先在「💰 我的省錢設定」填運費才算得出湊免運。',
+      why: '單買一樣常常要付運費，但衛生紙、洗衣精、保養液一起在同一個平台買，可能就過免運門檻了。每個平台挑的是「一般常見份量」的商品（例如袖珍包挑 30 包左右的，不會拿整箱來比），總價才比得起來。' },
+    { t: '價格走勢小圖',
+      how: '同一個關鍵字查過兩天以上，「價格分析 → 重點」下面和追蹤清單的「走勢」欄會有一條折線，綠點是最低的那天，黑點是今天。',
+      why: '一眼看出現在的價格算高還是低，不用自己比數字。' },
+    { t: '分享到 LINE',
+      how: '搜尋結果上方按「💬 傳到 LINE」，會打開 LINE 讓你選要傳給誰；或按「複製比價結果」再自己貼上。內容是各平台最划算的價格和連結，最後附上這次搜尋的網址，朋友點了可以自己查。',
+      why: '朋友之間常常互相問哪裡買便宜，直接傳結果最快。' },
+    { t: '自選比較單位',
+      how: '「比較基準」選單多了「每片、每顆、每捲…」這類選項（搜尋結果裡出現過的單位才會列出來），選了就用那個單位算單價。',
+      why: '自動判斷有時會選到不是你想要的單位，例如面膜想看每片多少錢，卻被算成每盒。' },
+    '修正：有填省錢設定時，便宜的整箱有時會被誤標「⚠ 比行情便宜一半以上」而不列入比較。現在用不含運費的價格判斷行情。',
+  ] },
   { v: '1.6.0', d: '2026-12-04', items: [
     { t: '品牌中英文都認得',
       how: '不用做任何事。關鍵字打「美若康」，標題只寫「Miacare」的也會列入；打「Kleenex」也找得到只寫「舒潔」的。目前內建三十幾個常見品牌（舒潔、美若康、博士倫、愛爾康、幫寶適、好奇、高露潔、飛利浦、雀巢、桂格、戴森、象印…）。',
@@ -762,7 +986,7 @@ function renderWhatsNew() {
 // ---------- 啟動 ----------
 $('#search-form').addEventListener('submit', e => { e.preventDefault(); search($('#kw').value); });
 renderVersion(); renderWhatsNew();
-renderControls(); renderHistory(); renderWatch(); render();
+renderControls(); renderHistory(); renderWatch(); renderCart(); render();
 waitForBridge(2000).then(ok => {
   renderBanner(); renderVersion();
   const q = new URLSearchParams(location.search).get('q');

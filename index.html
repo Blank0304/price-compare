@@ -37,6 +37,21 @@
   .excl .quick button { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
   .excl .quick button.on { background: #fff4f2; border-color: #f5b5ad; color: #c0392b; text-decoration: line-through; }
   .costbox .wow { margin-top: 8px; }
+  .spark { color: #555; vertical-align: middle; }
+  .hist .spark { display: block; margin: 2px 0; }
+  .wspark { width: 120px; }
+  .sharebar { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .sharebar button:not(.link) { font-size: 13px; padding: 4px 12px; }
+  #shareLine { background: #06c755; border-color: #06c755; color: #fff; font-weight: 600; }
+  .cartcard { margin-top: 14px; padding: 12px 14px; }
+  .cartcard summary { cursor: pointer; }
+  .cartform { margin: 10px 0 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  .cartform input[type=text], .cartform input[type=number], .citem input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .cartform input[type=number], .citem input { width: 52px; }
+  .cartlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+  .citem { display: inline-flex; align-items: center; gap: 4px; background: #f3f5f8; border-radius: 999px; padding: 3px 6px 3px 12px; font-size: 13px; }
+  .cartt tr.sum td { background: #fafbfc; }
+  .cartt tr.total td { border-top: 2px solid var(--line); }
   .card.filtered { margin: 0 0 14px; padding: 12px 14px; font-size: 13px; }
   .card.filtered h3 { margin: 0 0 4px; font-size: 14px; }
   .card.filtered ul { margin: 8px 0 0; padding-left: 18px; max-height: 320px; overflow: auto; }
@@ -151,7 +166,7 @@
 <div class="wrap">
   <header class="top">
     <h1>🏷️ 比價小幫手</h1>
-    <span class="sub">一次比 momo・PChome 24h・酷澎・蝦皮，找出每個平台最划算的賣場</span>
+    <span class="sub">一次比 momo・PChome 24h・酷澎・蝦皮・屈臣氏・康是美・寶雅，找出每個平台最划算的賣場</span>
   </header>
 
   <div id="bridge-banner"></div>
@@ -167,6 +182,7 @@
   </div>
 
   <div id="watch"></div>
+  <div id="cart"></div>
 
   <div id="results"></div>
 
@@ -174,11 +190,11 @@
     <div>・價格是搜尋結果頁上顯示的價格。在「💰 我的省錢設定」填運費和回饋，就會改用<b>到手價</b>比較；<b>折價券沒有算進去</b>，結帳前請以賣場頁面為準。</div>
     <div>・價格比行情便宜一半以上、數量寫成範圍（例如 15~30 包）或蝦皮多規格的商品，會標 ⚠ 並先不選為最划算。</div>
     <div>・「數量」是從商品名稱自動推算的（例如「10抽x30包x4串」＝120包、1200抽），算錯時點一下數量就能修正。</div>
-    <div>・蝦皮多規格商品顯示的是最便宜那個規格的價格，數量可能對不上，會標 ⚠。</div>
-    <div>・蝦皮需要先在這個瀏覽器登入；酷澎和蝦皮偶爾會在背景開一個分頁讀資料，讀完會自動關掉。</div>
+    <div>・蝦皮多規格商品：符合條件的前 8 筆會讀出每個規格的價格、拆開來比；其餘的顯示最便宜那個規格的價格，會標 ⚠。</div>
+    <div>・蝦皮需要先在這個瀏覽器登入；酷澎、蝦皮、屈臣氏偶爾會在背景開一個分頁讀資料，讀完會自動關掉。</div>
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=1.6.0"></script>
+<script type="module" src="./app.js?v=2.0.0"></script>
 </body>
 </html>

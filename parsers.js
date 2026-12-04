@@ -38,7 +38,34 @@ export const PLATFORMS = {
     tabFallback: true,
     parse: parseShopee,
   },
+  // 以下三個平台需要連線元件 1.1.0 以上
+  watsons: {
+    key: 'watsons', name: '屈臣氏', color: '#00a29a', minBridge: '1.1.0',
+    home: 'https://www.watsons.com.tw/',
+    searchPage: kw => `https://www.watsons.com.tw/search?text=${enc(kw)}`,
+    requests: kw => [`https://api.watsons.com.tw/api/v2/wtctw/products/search?query=${enc(kw)}&fields=FULL&lang=zh_TW&curr=TWD&pageSize=48&currentPage=0`],
+    tabFallback: true,
+    parse: parseWatsons,
+  },
+  cosmed: {
+    key: 'cosmed', name: '康是美', color: '#c8102e', minBridge: '1.1.0',
+    home: 'https://shop.cosmed.com.tw/',
+    searchPage: kw => `https://shop.cosmed.com.tw/v2/Search?q=${enc(kw)}`,
+    requests: kw => [`https://shop.cosmed.com.tw/v2/Search?q=${enc(kw)}`],
+    tabFallback: false,
+    parse: html => parse91app(html, 'cosmed', 'https://shop.cosmed.com.tw', '康是美網路商店'),
+  },
+  poya: {
+    key: 'poya', name: '寶雅', color: '#e8730c', minBridge: '1.1.0',
+    home: 'https://www.poyabuy.com.tw/',
+    searchPage: kw => `https://www.poyabuy.com.tw/v2/Search?q=${enc(kw)}`,
+    requests: kw => [`https://www.poyabuy.com.tw/v2/Search?q=${enc(kw)}`],
+    tabFallback: false,
+    parse: html => parse91app(html, 'poya', 'https://www.poyabuy.com.tw', 'POYA寶雅線上買'),
+  },
 };
+// 蝦皮單一商品的規格價格 API（連線元件 1.1.0 以上）
+export const shopeeDetailUrl = (shopid, itemid) => `https://shopee.tw/api/v4/pdp/get_pc?item_id=${itemid}&shop_id=${shopid}&tz_offset_minutes=480&detail_level=0`;
 
 // ---------- 共用小工具 ----------
 const num = v => {
@@ -210,6 +237,72 @@ export function parseShopee(text) {
   return { items };
 }
 
+// 蝦皮商品頁 API → 各規格 [{ id, name, price }]
+export function parseShopeeModels(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  const models = j?.data?.item?.models;
+  if (!Array.isArray(models)) return null;
+  return models.map(m => ({ id: m.model_id ?? m.modelid, name: String(m.name || '').trim(), price: m.price ? Math.round(m.price / 1000) / 100 : null,
+    soldOut: m.stock === 0 || m.normal_stock === 0 }))
+    .filter(m => m.price && m.name && !m.soldOut);
+}
+
+// ---------- 屈臣氏：SAP Commerce JSON API，要從瀏覽器讀 ----------
+export function parseWatsons(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return { items: [], blocked: true }; }
+  const val = p => (p && typeof p === 'object' ? num(p.value) : num(p));
+  const items = (j.products || []).map(p => {
+    const brand = p.masterBrand?.name || '';
+    const name = String(p.name || '');
+    const price = val(p.price);
+    const strike = val(p.strikeThroughPrice) ?? val(p.elabOldPrice);
+    const img = p.images?.[0]?.url || '';
+    const promo = [p.promotionFirstTag, ...(Array.isArray(p.promotionTags) ? p.promotionTags : [])]
+      .map(t => (typeof t === 'string' ? t : t?.name || t?.description || '')).filter(Boolean);
+    return {
+      platform: 'watsons',
+      id: p.code,
+      name: brand && !name.includes(brand) ? `${brand} ${name}` : name,
+      price,
+      origPrice: strike && strike > price ? strike : null,
+      url: 'https://www.watsons.com.tw' + (p.url || `/p/${p.code}`),
+      img: img.startsWith('/') ? 'https://api.watsons.com.tw' + img : img,
+      shop: '屈臣氏',
+      sold: '',
+      rating: num(p.averageRating) || null,
+      ratingCount: null,
+      outOfStock: p.stock?.stockLevelStatus === 'outOfStock',
+      tags: [...new Set(promo)].slice(0, 3),
+    };
+  }).filter(i => i.price && !i.outOfStock);
+  return { items };
+}
+
+// ---------- 康是美、寶雅：都是 91APP 商店，搜尋結果在網頁裡的 serverRenderData ----------
+export function parse91app(html, platform, origin, shopName) {
+  const sr = grabJsonAfter(html, 'searchResult', '{');
+  const list = sr?.SalePageList;
+  if (!Array.isArray(list)) return { items: [], error: html.length < 2000 ? '回應異常' : null };
+  const items = list.map(s => ({
+    platform,
+    id: String(s.Id),
+    name: s.Title || '',
+    price: num(s.Price),
+    origPrice: num(s.SuggestPrice) > num(s.Price) ? num(s.SuggestPrice) : null,
+    url: `${origin}/SalePage/Index/${s.Id}`,
+    img: s.PicUrl ? (s.PicUrl.startsWith('//') ? 'https:' + s.PicUrl : s.PicUrl) : '',
+    shop: shopName,
+    sold: '',
+    rating: null,
+    ratingCount: null,
+    tags: [s.IsFreeFee ? '免運' : ''].filter(Boolean),
+    soldOut: !!s.IsSoldOut,
+  })).filter(i => i.price && i.name && !i.soldOut);
+  return { items };
+}
+
 // 蝦皮另一種回應格式（item_basic 是 null，資料在 item_data / item_card_displayed_asset）
 function shopeeNewFormat(it, toPrice) {
   const d = it.item_data, a = it.item_card_displayed_asset || {};
@@ -284,6 +377,20 @@ export function parseQty(name) {
     label: [counts.length || total ? `${count}${unit}` : '', sheets ? `每包${sheets}抽` : '',
       volEntry ? `${volEntry[1]}${volEntry[0]}` : '', wgtEntry ? `${wgtEntry[1]}${wgtEntry[0]}` : ''].filter(Boolean).join('・') || '1件',
   };
+}
+
+// 蝦皮規格名稱 → 拿來算數量的文字。規格名常只寫「30包」「2瓶」，每包幾抽、每瓶幾 ml 要從商品名補
+// 規格名看不出數量時回傳 null（改用商品名）
+export function variantQtyText(variant, baseName) {
+  const q = parseQty(variant);
+  if (q.uncertain || q.label === '1件') return null;
+  if (!q.sheetsEach && !q.totalMl && !q.totalG) {
+    const base = parseQty(baseName);
+    if (base.sheetsEach) return `${base.sheetsEach}抽 ${variant}`;
+    const m = toHalf(String(baseName || '')).match(/(\d+(?:\.\d+)?)\s*(ml|毫升|公升|kg|公斤|g|公克|克)(?![a-z])/i);
+    if (m) return `${m[1]}${m[2]} ${variant}`;
+  }
+  return variant;
 }
 
 // 關鍵字是否都出現在標題（不分大小寫、全半形）

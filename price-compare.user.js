@@ -1,15 +1,19 @@
 // ==UserScript==
 // @name         比價小幫手 連線元件
 // @namespace    price-compare-helper
-// @version      1.0.0
-// @description  讓「比價小幫手」網頁可以讀取 momo、PChome、酷澎、蝦皮的搜尋結果。只讀搜尋結果，不會碰你的帳號、購物車或訂單。
+// @version      1.1.0
+// @description  讓「比價小幫手」網頁可以讀取 momo、PChome、酷澎、蝦皮、屈臣氏、康是美、寶雅的搜尋結果。只讀搜尋結果和商品規格價格，不會碰你的帳號、購物車或訂單。
 // @match        https://blank0304.github.io/price-compare/*
 // @match        https://shopee.tw/*
 // @match        https://www.tw.coupang.com/*
+// @match        https://www.watsons.com.tw/*
 // @connect      ecshweb.pchome.com.tw
 // @connect      www.momoshop.com.tw
 // @connect      www.tw.coupang.com
 // @connect      shopee.tw
+// @connect      api.watsons.com.tw
+// @connect      shop.cosmed.com.tw
+// @connect      www.poyabuy.com.tw
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @grant        GM_setValue
@@ -35,14 +39,22 @@
     /^https:\/\/www\.momoshop\.com\.tw\/search\//,
     /^https:\/\/www\.tw\.coupang\.com\/search\?/,
     /^https:\/\/shopee\.tw\/api\/v4\/search\/search_items\?/,
+    /^https:\/\/shopee\.tw\/api\/v4\/pdp\/get_pc\?/, // 蝦皮單一商品的各規格價格（只讀）
+    /^https:\/\/api\.watsons\.com\.tw\/api\/v2\/wtctw\/products\/search\?/,
+    /^https:\/\/shop\.cosmed\.com\.tw\/v2\/Search\?/,
+    /^https:\/\/www\.poyabuy\.com\.tw\/v2\/Search\?/,
   ];
   const allowed = url => typeof url === 'string' && ALLOW.some(r => r.test(url));
   const shopeeHeaders = { accept: 'application/json' };
+  const isApi = url => /\/api\//.test(url);
+  // 背景分頁要開在哪個網站（屈臣氏的資料在 api 子網域，但要從主網站讀才不會被擋）
+  const TAB_HOST = { 'api.watsons.com.tw': 'www.watsons.com.tw' };
+  const tabHostOf = url => { const h = new URL(url).hostname; return TAB_HOST[h] || h; };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const host = location.hostname;
 
-  // ---------- 在蝦皮/酷澎分頁裡：替比價頁讀取（用網站自己的連線，最不容易被擋）----------
-  if (host === 'shopee.tw' || host === 'www.tw.coupang.com') {
+  // ---------- 在蝦皮/酷澎/屈臣氏分頁裡：替比價頁讀取（用網站自己的連線，最不容易被擋）----------
+  if (host === 'shopee.tw' || host === 'www.tw.coupang.com' || host === 'www.watsons.com.tw') {
     const m = location.hash.match(/^#pcb=([\w-]+)/);
     let id = m && m[1];
     if (!id) {
@@ -51,13 +63,13 @@
     }
     if (!id) return;
     const req = GM_getValue('pcb_req_' + id);
-    if (!req || !allowed(req.url) || Date.now() - req.t > 60000) return;
+    if (!req || !allowed(req.url) || tabHostOf(req.url) !== host || Date.now() - req.t > 60000) return;
     GM_deleteValue('pcb_pending_' + host);
     const run = async () => {
       await sleep(1200);
       let out;
       try {
-        const r = await unsafeWindow.fetch(req.url, { credentials: 'include', headers: req.url.includes('/api/') ? shopeeHeaders : {} });
+        const r = await unsafeWindow.fetch(req.url, { credentials: 'include', headers: isApi(req.url) ? shopeeHeaders : {} });
         out = { ok: true, status: r.status, text: await r.text(), via: 'tab' };
       } catch (e) {
         out = { ok: false, error: String(e), via: 'tab' };
@@ -78,7 +90,7 @@
     return new Promise(resolve => {
       GM_xmlhttpRequest({
         method: 'GET', url, timeout: 20000,
-        headers: url.includes('shopee.tw/api') ? shopeeHeaders : { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
+        headers: isApi(url) ? shopeeHeaders : { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
         onload: r => resolve({ ok: true, status: r.status, text: r.responseText, via: 'direct' }),
         onerror: () => resolve({ ok: false, error: 'network', via: 'direct' }),
         ontimeout: () => resolve({ ok: false, error: 'timeout', via: 'direct' }),
@@ -89,10 +101,11 @@
   function viaTab(url) {
     return new Promise(resolve => {
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      const origin = new URL(url).origin;
+      const tabHost = tabHostOf(url);
+      const origin = 'https://' + tabHost;
       const resKey = 'pcb_res_' + id;
       GM_setValue('pcb_req_' + id, { url, t: Date.now() });
-      GM_setValue('pcb_pending_' + new URL(url).hostname, { id, t: Date.now() });
+      GM_setValue('pcb_pending_' + tabHost, { id, t: Date.now() });
       let tab = null;
       const finish = v => {
         clearTimeout(timer);
