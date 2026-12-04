@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.0.0';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.1.0';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -526,7 +526,8 @@ function renderCart() {
       <div class="tablecard"><table class="spec cartt"><thead><tr><th>商品</th>${R.plats.map(k => `<th class="num" style="color:${PLATFORMS[k].color}">${esc(PLATFORMS[k].name)}</th>`).join('')}</tr></thead><tbody>
       ${R.rows.map(r => {
         const prices = R.plats.map(k => r.picks[k]?.price).filter(Boolean), min = Math.min(...prices);
-        return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(i.price * r.qty)}</a><div class="sub2">${esc(i.q.label)}</div></td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
+        remember(Object.values(r.picks));
+        return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(i.price * r.qty)}</a><div class="sub2">${esc(i.q.label)}</div>${buyBtn(i)}</td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
       }).join('')}
       <tr class="sum"><td>小計</td>${R.single.map(s => `<td class="num">${s.sub ? f(s.sub) : '—'}${s.missing ? `<div class="sub2">缺 ${s.missing} 樣</div>` : ''}</td>`).join('')}</tr>
       ${R.net ? `<tr class="sum"><td>運費／回饋</td>${R.single.map(s => `<td class="num sub2">${s.sub ? (s.ship ? `+${f(s.ship)}` : '免運') + (s.back ? `<br>−${money(s.back, 1)}` : '') + (s.gap > 0 ? `<br>差 ${f(s.gap)} 免運` : '') : ''}</td>`).join('')}</tr>` : ''}
@@ -545,6 +546,62 @@ function renderCart() {
   $('#cartRun')?.addEventListener('click', runCart);
   el.querySelectorAll('[data-cqty]').forEach(inp => inp.addEventListener('change', () => { cart[+inp.dataset.cqty].qty = Math.max(1, +inp.value || 1); store.set('cart', cart); cartState.result = null; renderCart(); }));
   el.querySelectorAll('[data-cdel]').forEach(b => b.addEventListener('click', () => { cart.splice(+b.dataset.cdel, 1); store.set('cart', cart); cartState.result = null; renderCart(); }));
+}
+
+// ---------- 已決定要買：放選好的「那一件」商品，依平台分組算小計和運費，買完打勾 ----------
+let buy = store.get('buy', []); // [{ key, platform, name, price, url, img, qtyLabel, tags, qty, done, d }]
+const itemMap = new Map(); // 畫面上出現過的商品（按「＋要買」時用 key 找回來）
+const remember = list => list.forEach(i => i && itemMap.set(itemKey(i), i));
+const inBuy = key => buy.some(b => b.key === key);
+const buyBtn = i => inBuy(itemKey(i)) ? '<span class="buyed">✓ 要買</span>'
+  : `<button type="button" class="buybtn" data-buy="${esc(itemKey(i))}" title="加入「已決定要買」">＋要買</button>`;
+function addToBuy(key) {
+  const i = itemMap.get(key);
+  if (!i || inBuy(key)) return;
+  buy.push({ key, platform: i.platform, name: i.name, price: i.price, url: i.url, img: i.img, qtyLabel: i.q?.label || '', tags: (i.tags || []).filter(t => /免運/.test(t)), qty: 1, done: false, d: today() });
+  store.set('buy', buy); renderBuy();
+}
+// 「＋要買」按鈕：用事件委派，畫面重畫也不用重新綁
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-buy]');
+  if (!b) return;
+  addToBuy(b.dataset.buy);
+  b.outerHTML = '<span class="buyed">✓ 要買</span>';
+  render(); // 同一件商品在其他地方的按鈕也一起變成「✓ 要買」
+  if (cartState.result) renderCart();
+});
+function renderBuy() {
+  const el = $('#buy');
+  if (!el) return;
+  if (!buy.length) { el.innerHTML = ''; return; }
+  const groups = P_KEYS.map(k => ({ k, list: buy.filter(b => b.platform === k) })).filter(g => g.list.length);
+  const net = useNet();
+  let grand = 0;
+  const html = groups.map(g => {
+    const todo = g.list.filter(b => !b.done);
+    const s = todo.length ? shipFor(g.k, todo.map(b => ({ it: b, qty: b.qty }))) : null;
+    if (s) grand += s.total;
+    return `<div class="buygroup" style="--pc:${PLATFORMS[g.k].color}">
+      <div class="bghead"><b>${esc(PLATFORMS[g.k].name)}</b> ${s ? `小計 ${money(s.sub)}${net ? (s.ship ? `・運費 +${money(s.ship)}${s.gap > 0 ? `・<span class="gapnote">再買 ${money(s.gap)} 就免運</span>` : ''}` : '・免運') : ''}${s.back ? `・回饋 −${money(s.back, 1)}` : ''}・<b>${money(s.total)}</b>` : '<span class="sub2">都買好了</span>'}</div>
+      ${g.list.map(b => `<div class="bitem ${b.done ? 'done' : ''}">
+        <input type="checkbox" data-bdone="${esc(b.key)}" ${b.done ? 'checked' : ''} title="買好了打勾">
+        <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+        <a href="${esc(b.url)}" target="_blank" rel="noopener" title="${esc(b.name)}">${esc(b.name)}</a>
+        <span class="sub2">${esc(b.qtyLabel)}・${mmdd(b.d)} 加入</span>
+        <span class="bprice">${money(b.price)} ×<input type="number" min="1" max="50" value="${b.qty}" data-bqty="${esc(b.key)}"></span>
+        <button type="button" class="link" data-bdel="${esc(b.key)}" title="移除">✕</button></div>`).join('')}</div>`;
+  }).join('');
+  const doneN = buy.filter(b => b.done).length;
+  el.innerHTML = `<div class="card buycard"><div class="watchhead"><b>✅ 已決定要買</b> <span class="sub2">還沒買 ${buy.length - doneN} 樣，預估 <b>${money(grand)}</b>${net ? '（含運費、回饋）' : ''}</span>
+      ${doneN ? `<button type="button" class="link" id="buyClear">清掉已買的 ${doneN} 樣</button>` : ''}</div>
+    ${html}
+    <div class="sub2">價格是加入當時的價格，下單前點商品名稱到賣場確認。${net ? '' : '在「💰 我的省錢設定」填運費，就會幫你算差多少免運。'}</div></div>`;
+  const find = k => buy.find(b => b.key === k);
+  const save = () => { store.set('buy', buy); renderBuy(); };
+  el.querySelectorAll('[data-bdone]').forEach(c => c.addEventListener('change', () => { find(c.dataset.bdone).done = c.checked; save(); }));
+  el.querySelectorAll('[data-bqty]').forEach(c => c.addEventListener('change', () => { find(c.dataset.bqty).qty = Math.max(1, +c.value || 1); save(); }));
+  el.querySelectorAll('[data-bdel]').forEach(c => c.addEventListener('click', () => { buy = buy.filter(b => b.key !== c.dataset.bdel); save(); render(); }));
+  $('#buyClear')?.addEventListener('click', () => { buy = buy.filter(b => !b.done); save(); render(); });
 }
 
 // ---------- 同規格比價：同樣份量在各平台的最低價 ----------
@@ -690,6 +747,7 @@ function render() {
   const { items, M, byPlat, bests, winner } = analyze(state.res, state.kw);
   const net = useNet();
   refreshMetricOptions(items);
+  remember(items);
 
   // 狀態列
   const statusHtml = `<div class="status">${P_KEYS.map(k => {
@@ -732,6 +790,7 @@ function render() {
           ${net ? `<br><b>到手 ${money(b.cost.net)}</b>${costNote(b).length ? `（${costNote(b).join('・')}）` : ''}` : ''}<br>${esc(b.shop)}</div>
         ${b.sus ? '<div class="susnote">⚠ 這個平台找不到數量確定的商品，數量或價格請點進去確認</div>' : ''}
         <a class="go" href="${esc(b.url)}" target="_blank" rel="noopener">前往賣場</a>
+        <div class="buyrow">${buyBtn(b)}</div>
         ${runners.length ? `<div class="runner">其次：${runners.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}">${fmtM(x.mv)}・${esc(x.name)}</a>`).join('')}</div>` : ''}
       </div>`;
     }).join('')}</div>`;
@@ -828,7 +887,7 @@ function render() {
           <td><span class="pb" style="--pc:${p.color}">${esc(p.name.split(' ')[0])}</span></td>
           <td class="prod"><img src="${esc(i.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"><div>
             <a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.name)}</a>
-            <div class="sub2">${esc(i.shop)}${i.sold ? '・' + esc(i.sold) : ''}</div>
+            <div class="sub2">${esc(i.shop)}${i.sold ? '・' + esc(i.sold) : ''} ${buyBtn(i)}</div>
             <div>${(i.tags || []).map(t => `<span class="tag ${tagCls(t)}">${esc(t)}</span>`).join('')}${i.priceRange ? '<span class="tag w">⚠ 多規格，顯示最低價</span>' : ''}${i.odd ? '<span class="tag w">⚠ 比行情便宜一半以上，請確認數量</span>' : ''}</div></div></td>
           <td><button type="button" class="qty ${i.q.uncertain || i.priceRange ? 'warn' : ''} ${i.edited ? 'edited' : ''}" data-key="${esc(itemKey(i))}" data-label="${esc(i.q.label)}" title="點一下修正數量">${esc(i.q.label)}${i.q.uncertain ? ' ?' : ''}</button></td>
           <td class="num">${money(i.price)}${i.origPrice && i.origPrice > i.price ? `<div class="sub2"><s>${money(i.origPrice)}</s></div>` : ''}</td>
@@ -880,6 +939,14 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.1.0', d: '2026-12-04', items: [
+    { t: '「已決定要買」清單',
+      how: '搜尋結果裡看到想買的，按「＋要買」（在「各平台最划算」卡片的「前往賣場」下面、全部結果表格的賣場名稱旁邊、購物清單比較結果裡都有）。清單會出現在搜尋框下面，依平台分組，顯示每個平台的小計、運費、還差多少免運。可以改數量；買好了打勾，按「清掉已買的」就會清掉。',
+      why: '比完價常常要分好幾天、好幾個平台下單，之前選好的商品沒地方記，要再搜一次。現在選好的直接放這裡，下單時點商品名稱就能到賣場。價格是加入當時的價格，下單前記得確認。' },
+    { t: '網頁自動更新',
+      how: '不用做任何事。以後打開網頁時，如果有新版，網頁會自己重新載入一次變成新版。萬一還是舊版，上方會提示你把分頁關掉重開。',
+      why: '瀏覽器會暫存舊網頁，從書籤或 LINE 連結打開時常常拿到舊版，之前要整個關掉重開才會更新。' },
+  ] },
   { v: '2.0.0', d: '2026-12-04', items: [
     { t: '新增屈臣氏、康是美、寶雅',
       how: '網頁上方會出現「連線元件有新版本」，點「點這裡更新」→ 在跳出的頁面按「更新」，再重新整理這頁。之後搜尋就會一起比 7 個平台。不想比的平台可以在搜尋框下面取消勾選。屈臣氏偶爾會在背景開一個分頁讀資料，讀完會自動關掉。',
@@ -983,10 +1050,29 @@ function renderWhatsNew() {
   $('#seenOk').addEventListener('click', () => { store.set('seenVersion', APP_VERSION); $('#whatsnew').innerHTML = ''; });
 }
 
+// ---------- 自動更新：瀏覽器可能用暫存的舊網頁，打開時跳過暫存問伺服器最新版號 ----------
+// 有新版就把網頁重新抓一次（更新瀏覽器暫存）再重新載入；同一版只自動重載一次，還是舊的就請朋友關掉重開
+async function checkPageUpdate() {
+  try {
+    const html = await (await fetch('./index.html?nc=' + Date.now(), { cache: 'no-store' })).text();
+    const v = (html.match(/app\.js\?v=([\d.]+)/) || [])[1];
+    if (!v || !newer(v, APP_VERSION)) return;
+    const key = 'pc_autoreload_' + v;
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      await Promise.all([location.href, './', './index.html'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+      location.reload();
+      return;
+    }
+    $('#whatsnew').insertAdjacentHTML('afterbegin', `<div class="banner">🔄 網頁有新版本 ${esc(v)}（你現在是 ${APP_VERSION}）。請把這個分頁<b>關掉再重新打開</b>，或按 <b>Ctrl+F5</b>（手機：關掉分頁重開）。</div>`);
+  } catch { /* 沒網路時略過 */ }
+}
+
 // ---------- 啟動 ----------
+checkPageUpdate();
 $('#search-form').addEventListener('submit', e => { e.preventDefault(); search($('#kw').value); });
 renderVersion(); renderWhatsNew();
-renderControls(); renderHistory(); renderWatch(); renderCart(); render();
+renderControls(); renderHistory(); renderBuy(); renderWatch(); renderCart(); render();
 waitForBridge(2000).then(ok => {
   renderBanner(); renderVersion();
   const q = new URLSearchParams(location.search).get('q');

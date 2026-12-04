@@ -37,6 +37,21 @@
   .excl .quick button { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
   .excl .quick button.on { background: #fff4f2; border-color: #f5b5ad; color: #c0392b; text-decoration: line-through; }
   .costbox .wow { margin-top: 8px; }
+  .buybtn { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); background: #fff; cursor: pointer; }
+  .buybtn:hover { background: var(--accent-soft); }
+  .buyed { font-size: 12px; color: var(--accent); font-weight: 600; }
+  .buyrow { margin-top: 6px; text-align: center; }
+  .buycard { margin-top: 14px; padding: 12px 14px; }
+  .buygroup { border-left: 4px solid var(--pc); padding: 4px 0 4px 10px; margin: 10px 0; }
+  .bghead { font-size: 13.5px; margin-bottom: 4px; }
+  .gapnote { color: var(--warn); font-weight: 600; }
+  .bitem { display: grid; grid-template-columns: auto 36px minmax(0, 1fr) auto auto auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; }
+  .bitem img { width: 36px; height: 36px; object-fit: contain; }
+  .bitem a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+  .bitem input[type=number] { width: 48px; font: inherit; font-size: 12px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; }
+  .bitem.done { opacity: .5; } .bitem.done a { text-decoration: line-through; }
+  .bprice { white-space: nowrap; font-weight: 600; }
+  @media (max-width: 640px) { .bitem { grid-template-columns: auto 36px minmax(0, 1fr) auto; } .bitem > .sub2 { display: none; } }
   .spark { color: #555; vertical-align: middle; }
   .hist .spark { display: block; margin: 2px 0; }
   .wspark { width: 120px; }
@@ -181,6 +196,7 @@
     <div class="history" id="history"></div>
   </div>
 
+  <div id="buy"></div>
   <div id="watch"></div>
   <div id="cart"></div>
 
@@ -195,6 +211,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.0.0"></script>
+<script type="module" src="./app.js?v=2.1.0"></script>
 </body>
 </html>
