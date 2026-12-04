@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.2.1';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.3.0';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -97,36 +97,42 @@ function renderBanner() {
 }
 
 // ---------- 搜尋 ----------
-async function runPlatform(key, kw, token) {
+// 讀一個平台的搜尋結果（不碰畫面）。allowTab=false 時不開背景分頁（追蹤清單自動檢查用）
+async function fetchPlatform(key, kw, { allowTab = true, onMsg = () => {}, alive = () => true } = {}) {
   const p = PLATFORMS[key];
+  let items = [], flags = {};
+  if (MOCK) {
+    const all = await loadMock();
+    await new Promise(s => setTimeout(s, 300 + Math.random() * 700));
+    items = all[key] || [];
+  } else {
+    const urls = p.requests(kw, settings);
+    for (let i = 0; i < urls.length; i++) {
+      let res = await bridge.request(urls[i], 'direct');
+      let parsed = res.ok && res.status < 400 ? p.parse(res.text) : { items: [], error: res.error || `HTTP ${res.status}`, blocked: res.status === 403 };
+      if (allowTab && p.tabFallback && !parsed.items.length && i === 0) {
+        if (!alive()) return null;
+        onMsg('改從背景分頁讀取…');
+        res = await bridge.request(urls[i], 'tab');
+        parsed = res.ok && res.status < 400 ? p.parse(res.text) : { items: [], error: res.error || `HTTP ${res.status}`, blocked: res.status === 403 };
+      }
+      items.push(...parsed.items);
+      if (i === 0 && !parsed.items.length) { flags = parsed; break; }
+      if (!parsed.items.length || (parsed.totalPage && i + 1 >= parsed.totalPage)) break;
+    }
+  }
+  const seen = new Set();
+  return { items: items.filter(it => !seen.has(it.id) && seen.add(it.id)), flags };
+}
+
+async function runPlatform(key, kw, token) {
   const r = state.res[key];
   Object.assign(r, { status: 'loading', items: [], msg: '搜尋中…', flags: {} });
   render();
   try {
-    let items = [];
-    if (MOCK) {
-      const all = await loadMock();
-      await new Promise(s => setTimeout(s, 300 + Math.random() * 700));
-      items = all[key] || [];
-    } else {
-      const urls = p.requests(kw, settings);
-      for (let i = 0; i < urls.length; i++) {
-        let res = await bridge.request(urls[i], 'direct');
-        let parsed = res.ok && res.status < 400 ? p.parse(res.text) : { items: [], error: res.error || `HTTP ${res.status}`, blocked: res.status === 403 };
-        if (p.tabFallback && !parsed.items.length && i === 0) {
-          if (token !== state.token) return;
-          r.msg = '改從背景分頁讀取…'; render();
-          res = await bridge.request(urls[i], 'tab');
-          parsed = res.ok && res.status < 400 ? p.parse(res.text) : { items: [], error: res.error || `HTTP ${res.status}`, blocked: res.status === 403 };
-        }
-        items.push(...parsed.items);
-        if (i === 0 && !parsed.items.length) { r.flags = parsed; break; }
-        if (!parsed.items.length || (parsed.totalPage && i + 1 >= parsed.totalPage)) break;
-      }
-    }
-    if (token !== state.token) return;
-    const seen = new Set();
-    r.items = items.filter(it => !seen.has(it.id) && seen.add(it.id));
+    const out = await fetchPlatform(key, kw, { onMsg: m => { r.msg = m; render(); }, alive: () => token === state.token });
+    if (!out || token !== state.token) return;
+    r.items = out.items; r.flags = out.flags;
     if (r.items.length) { r.status = 'ok'; r.msg = `找到 ${r.items.length} 筆`; }
     else {
       r.status = r.flags?.needLogin || r.flags?.blocked || r.flags?.error ? 'err' : 'ok';
@@ -151,6 +157,7 @@ async function search(kw) {
   const token = state.token;
   P_KEYS.forEach(k => { if (!settings.platforms[k]) Object.assign(state.res[k], { status: 'off', items: [], msg: '未勾選' }); });
   await Promise.all(P_KEYS.filter(k => settings.platforms[k]).map(k => runPlatform(k, kw, token)));
+  if (token === state.token) { recordPrice(kw, state.res); render(); renderWatch(); }
 }
 
 // ---------- 換算與分析 ----------
@@ -180,12 +187,12 @@ function costOf(it) {
   const back = Math.round(it.price * rebate) / 100;
   return { ship, back, net: it.price + ship - back, gap: ship && free ? free - it.price : 0 };
 }
-function visibleItems() {
+function visibleItems(resMap = state.res, kw = state.kw) {
   const out = [];
   for (const k of P_KEYS) {
     if (!settings.platforms[k]) continue;
-    for (const it of state.res[k].items) {
-      if (settings.strict && !matchesAll(it.name, state.kw)) continue;
+    for (const it of resMap[k]?.items || []) {
+      if (settings.strict && !matchesAll(it.name, kw)) continue;
       if (settings.exclude && containsAny(it.name, settings.exclude)) continue;
       if (settings.hideAds && it.tags?.includes('廣告')) continue;
       out.push(enrich(it));
@@ -220,6 +227,152 @@ function decideMetric(items) {
   const digits = m === 'price' ? 0 : m === 'unit' ? 2 : 1;
   return { m, label, value, digits, domUnit };
 }
+// 換算、防誤判、找出各平台最划算（畫面和追蹤清單共用）
+function analyze(resMap, kw) {
+  const items = visibleItems(resMap, kw);
+  const M = decideMetric(items);
+  items.forEach(i => { i.mv = M.value(i); });
+  // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
+  // 手動修正過數量的視為已確認
+  const withMv = items.filter(i => i.mv != null);
+  const medAll = withMv.length >= 5 ? median(withMv.map(i => i.mv)) : null;
+  items.forEach(i => {
+    i.odd = !i.edited && !!medAll && i.mv != null && i.mv < medAll * 0.5;
+    i.sus = !i.edited && (i.odd || i.q.uncertain || !!i.priceRange);
+  });
+  const byPlat = {};
+  P_KEYS.forEach(k => {
+    const all = items.filter(i => i.platform === k && i.mv != null).sort((a, b) => a.mv - b.mv);
+    const clean = all.filter(i => !i.sus);
+    byPlat[k] = clean.length ? clean : all; // 整個平台都可疑時才退而求其次，卡片會標 ⚠
+  });
+  const bests = P_KEYS.filter(k => settings.platforms[k] && byPlat[k].length).map(k => byPlat[k][0]);
+  const winner = bests.reduce((a, b) => (!a || b.mv < a.mv ? b : a), null);
+  return { items, M, byPlat, bests, winner };
+}
+
+// ---------- 價格紀錄（存在自己的瀏覽器，每個關鍵字每天一筆，以「售價」計，不受省錢設定影響）----------
+const normKw = kw => kw.trim().replace(/\s+/g, ' ').toLowerCase();
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const mmdd = d => d.slice(5).replace('-', '/');
+function lowFrom(A) {
+  const raw = i => A.M.value({ ...i, pay: i.price });
+  const best = {}; let low = null;
+  P_KEYS.forEach(k => {
+    const list = A.byPlat[k].filter(i => !i.sus);
+    if (!list.length) return;
+    const b = list.reduce((a, x) => (raw(x) < raw(a) ? x : a));
+    best[k] = Math.round(raw(b) * 100) / 100;
+    if (!low || best[k] < low.mv) low = { p: k, mv: best[k], name: b.name, url: b.url, price: b.price };
+  });
+  return low && { m: A.M.m, label: A.M.label, digits: A.M.digits, best, low };
+}
+function recordPrice(kw, resMap) {
+  const e = lowFrom(analyze(resMap, kw));
+  if (!e) return null;
+  const log = store.get('pricelog', {});
+  const key = normKw(kw);
+  log[key] = [...(log[key] || []).filter(x => x.d !== today()), { d: today(), ...e }].slice(-90);
+  // 最多記 60 個關鍵字，太舊的先刪
+  const keys = Object.keys(log);
+  if (keys.length > 60) keys.sort((a, b) => (log[a].at(-1)?.d || '').localeCompare(log[b].at(-1)?.d || '')).slice(0, keys.length - 60).forEach(k => delete log[k]);
+  store.set('pricelog', log);
+  return e;
+}
+const logOf = kw => store.get('pricelog', {})[normKw(kw)] || [];
+
+// ---------- 追蹤清單 ----------
+let watch = store.get('watch', []); // [{ kw, target }]
+const watchOf = kw => watch.find(w => normKw(w.kw) === normKw(kw));
+const watchState = { running: false, msg: '' };
+function editWatch(kw, label) {
+  const w = watchOf(kw);
+  const v = prompt(`${w ? '修改' : '追蹤'}「${kw}」\n目標價：${label} 低於多少時標出來？\n（只填數字，例如 2.5；留空＝只記錄價格）`, w?.target ?? '');
+  if (v === null) return;
+  const target = v.trim() ? parseFloat(v.replace(/[^\d.]/g, '')) : null;
+  if (w) w.target = Number.isFinite(target) ? target : null;
+  else watch.push({ kw, target: Number.isFinite(target) ? target : null });
+  store.set('watch', watch); render(); renderWatch();
+}
+function unwatch(kw) {
+  watch = watch.filter(w => normKw(w.kw) !== normKw(kw));
+  store.set('watch', watch); render(); renderWatch();
+}
+// 依序重查追蹤清單（不開背景分頁，不影響目前的搜尋畫面）
+async function checkWatch() {
+  if (watchState.running || !watch.length) return;
+  if (!MOCK && !bridge.version) return;
+  watchState.running = true;
+  for (const [n, w] of watch.entries()) {
+    watchState.msg = `檢查中 ${n + 1}/${watch.length}：${w.kw}`; renderWatch();
+    const resMap = {};
+    await Promise.all(P_KEYS.filter(k => settings.platforms[k]).map(async k => {
+      try { resMap[k] = await fetchPlatform(k, w.kw, { allowTab: false }); } catch { resMap[k] = { items: [] }; }
+    }));
+    recordPrice(w.kw, resMap);
+  }
+  watchState.running = false; watchState.msg = `已檢查完（${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`;
+  store.set('watchChecked', today());
+  renderWatch(); render();
+}
+function renderWatch() {
+  const el = $('#watch');
+  if (!watch.length) { el.innerHTML = ''; return; }
+  const rows = watch.map(w => {
+    const log = logOf(w.kw), last = log.at(-1), prev = log.at(-2);
+    const fmt = (e, v) => money(v, e.digits);
+    let change = '';
+    if (last && prev && prev.m === last.m) {
+      const pct = Math.round((last.low.mv / prev.low.mv - 1) * 100);
+      change = pct < 0 ? `<span class="down">↓${-pct}%</span>` : pct > 0 ? `<span class="up">↑${pct}%</span>` : '<span class="sub2">持平</span>';
+    }
+    const hit = last && w.target != null && last.low.mv <= w.target;
+    const minEver = log.filter(e => last && e.m === last.m).reduce((a, e) => (!a || e.low.mv < a.low.mv ? e : a), null);
+    return `<tr class="${hit ? 'hit' : ''}">
+      <td><button class="link" data-wsearch="${esc(w.kw)}">${esc(w.kw)}</button></td>
+      <td>${last ? `${esc(last.label)} <b>${fmt(last, last.low.mv)}</b> ${change}<div class="sub2">${esc(PLATFORMS[last.low.p]?.name || '')}・${mmdd(last.d)}</div>` : '<span class="sub2">還沒有紀錄</span>'}</td>
+      <td>${minEver && log.length > 1 ? `${fmt(minEver, minEver.low.mv)}<div class="sub2">${mmdd(minEver.d)}</div>` : '<span class="sub2">—</span>'}</td>
+      <td>${w.target != null ? `${last ? money(w.target, last.digits) : w.target}${hit ? '<div class="hitnote">✅ 到價了</div>' : ''}` : '<span class="sub2">未設定</span>'}</td>
+      <td class="wact"><button class="link" data-wedit="${esc(w.kw)}" data-label="${esc(last?.label || '單價')}">改目標</button> <button class="link" data-wdel="${esc(w.kw)}">移除</button></td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<div class="card watchcard">
+    <div class="watchhead"><b>⭐ 追蹤清單</b>
+      <button type="button" id="wcheck" ${watchState.running ? 'disabled' : ''}>${watchState.running ? '檢查中…' : '全部重新檢查'}</button>
+      <span class="sub2">${esc(watchState.msg)}${watchState.msg ? '・' : ''}每天第一次打開網頁會自動檢查；自動檢查不會開背景分頁，所以酷澎、蝦皮偶爾會漏掉。</span></div>
+    <div class="tablecard"><table class="wtable"><thead><tr><th>商品</th><th>最近最低</th><th>看過最低</th><th>目標</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  </div>`;
+  $('#wcheck')?.addEventListener('click', checkWatch);
+  el.querySelectorAll('[data-wsearch]').forEach(b => b.addEventListener('click', () => { $('#kw').value = b.dataset.wsearch; search(b.dataset.wsearch); }));
+  el.querySelectorAll('[data-wedit]').forEach(b => b.addEventListener('click', () => editWatch(b.dataset.wedit, b.dataset.label)));
+  el.querySelectorAll('[data-wdel]').forEach(b => b.addEventListener('click', () => { if (confirm(`不再追蹤「${b.dataset.wdel}」？（價格紀錄會保留）`)) unwatch(b.dataset.wdel); }));
+}
+
+// ---------- 同規格比價：同樣份量在各平台的最低價 ----------
+function specGroups(items, M) {
+  const keyOf = i => {
+    const q = i.q;
+    switch (M.m) {
+      case 'sheets': return q.sheetsEach && q.totalSheets ? [`s${q.sheetsEach}|${q.totalSheets}`, `每包${q.sheetsEach}抽 × ${Math.round(q.totalSheets / q.sheetsEach)}包`, q.totalSheets] : null;
+      case 'unit': return q.unit === M.domUnit ? [`u${q.count}`, `${q.count}${M.domUnit}`, q.count] : null;
+      case 'ml': return q.totalMl ? [`m${Math.round(q.totalMl)}`, q.totalMl >= 1000 ? `共 ${+(q.totalMl / 1000).toFixed(2)} L` : `共 ${Math.round(q.totalMl)} ml`, q.totalMl] : null;
+      case 'g': return q.totalG ? [`g${Math.round(q.totalG)}`, q.totalG >= 1000 ? `共 ${+(q.totalG / 1000).toFixed(2)} kg` : `共 ${Math.round(q.totalG)} g`, q.totalG] : null;
+      default: return null;
+    }
+  };
+  const groups = new Map();
+  for (const i of items) {
+    if (i.sus || i.mv == null) continue;
+    const k = keyOf(i);
+    if (!k) continue;
+    const g = groups.get(k[0]) || { label: k[1], size: k[2], cells: {} };
+    if (!g.cells[i.platform] || i.pay < g.cells[i.platform].pay) g.cells[i.platform] = i;
+    groups.set(k[0], g);
+  }
+  return [...groups.values()].filter(g => Object.keys(g.cells).length >= 2)
+    .sort((a, b) => Object.keys(b.cells).length - Object.keys(a.cells).length || a.size - b.size).slice(0, 10);
+}
+
 // 標籤顏色：預購＝橘色提醒，折扣/免運/折價券＝綠色
 const tagCls = t => /預購/.test(t) ? 'w' : /折|免運|贈|送/.test(t) ? 'p' : '';
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
@@ -283,18 +436,8 @@ function render() {
       </ol></div>`;
     return;
   }
-  const items = visibleItems();
-  const M = decideMetric(items);
-  items.forEach(i => { i.mv = M.value(i); });
+  const { items, M, byPlat, bests, winner } = analyze(state.res, state.kw);
   const net = useNet();
-  // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
-  // 手動修正過數量的視為已確認
-  const withMv = items.filter(i => i.mv != null);
-  const medAll = withMv.length >= 5 ? median(withMv.map(i => i.mv)) : null;
-  items.forEach(i => {
-    i.odd = !i.edited && !!medAll && i.mv != null && i.mv < medAll * 0.5;
-    i.sus = !i.edited && (i.odd || i.q.uncertain || !!i.priceRange);
-  });
 
   // 狀態列
   const statusHtml = `<div class="status">${P_KEYS.map(k => {
@@ -309,14 +452,6 @@ function render() {
   }).join('')}</div>`;
 
   // 各平台最划算
-  const byPlat = {};
-  P_KEYS.forEach(k => {
-    const all = items.filter(i => i.platform === k && i.mv != null).sort((a, b) => a.mv - b.mv);
-    const clean = all.filter(i => !i.sus);
-    byPlat[k] = clean.length ? clean : all; // 整個平台都可疑時才退而求其次，卡片會標 ⚠
-  });
-  const bests = P_KEYS.filter(k => settings.platforms[k] && byPlat[k].length).map(k => byPlat[k][0]);
-  const winner = bests.reduce((a, b) => (!a || b.mv < a.mv ? b : a), null);
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
   const costNote = i => [i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : ''].filter(Boolean);
   const bestHtml = `<h2 class="sec">各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
@@ -356,6 +491,21 @@ function render() {
     const sus = items.filter(i => i.sus && i.mv != null).length;
     if (sus) facts.push(`有 ${sus} 筆價格比行情便宜一半以上、數量寫成範圍，或是蝦皮多規格，<b>先不選為最划算</b>（表格裡標 ⚠；確認後點數量修正，就會列入比較）。`);
     if (net) facts.push('已把你填的運費和回饋算進去（到手價）；折價券沒有算。');
+    // 價格紀錄：跟以前查的比（以售價計）
+    const done = P_KEYS.every(k => state.res[k].status !== 'loading');
+    const cur = done ? lowFrom({ M, byPlat }) : null;
+    const log = logOf(state.kw).filter(e => cur && e.m === cur.m);
+    const past = log.filter(e => e.d !== today());
+    let histHtml = '';
+    if (cur && past.length) {
+      const prev = past.at(-1), low = past.reduce((a, e) => (e.low.mv < a.low.mv ? e : a));
+      const f = v => money(v, M.digits);
+      const pct = Math.round((cur.low.mv / prev.low.mv - 1) * 100);
+      facts.push(`上次查（${mmdd(prev.d)}）最低 ${f(prev.low.mv)}，現在 ${f(cur.low.mv)}：${pct < 0 ? `<b class="down">便宜 ${-pct}%</b>` : pct > 0 ? `<b class="up">貴了 ${pct}%</b>` : '一樣'}${net ? '（以售價計）' : ''}。`);
+      if (cur.low.mv <= low.low.mv) facts.push('🎉 這是你查過<b>最便宜</b>的一次。');
+      else facts.push(`你查過最便宜的是 ${mmdd(low.d)} 在 ${esc(PLATFORMS[low.low.p]?.name || '')}：${f(low.low.mv)}。`);
+      histHtml = `<div class="hist">價格紀錄（${esc(M.label)}・售價）：${[...log.slice(-8)].map(e => `<span>${mmdd(e.d)} <b>${f(e.low.mv)}</b></span>`).join('')}</div>`;
+    }
     analysisHtml = `<h2 class="sec">價格分析</h2>
     <div class="analysis">
       <div class="card"><h3>${esc(M.label)}：最低 vs 中位數</h3>
@@ -365,9 +515,23 @@ function render() {
           <span class="v">${fmtM(r.best)}</span></div>`).join('')}
         <div class="legend">色條＝該平台最低；黑線＝該平台的中位數（一般行情）。越短越便宜。</div>
       </div>
-      <div class="card"><h3>重點</h3><ul class="facts">${facts.map(f => `<li>${f}</li>`).join('')}</ul></div>
+      <div class="card"><h3>重點</h3><ul class="facts">${facts.map(f => `<li>${f}</li>`).join('')}</ul>${histHtml}</div>
     </div>`;
   }
+
+  // 同規格比價
+  const groups = specGroups(items, M);
+  const platsOn = P_KEYS.filter(k => settings.platforms[k]);
+  const specHtml = groups.length ? `<h2 class="sec">同規格比價 <small>同樣份量在各平台的最低${net ? '到手價' : '售價'}・綠色＝最便宜</small></h2>
+    <div class="card tablecard"><table class="spec">
+      <thead><tr><th>規格</th>${platsOn.map(k => `<th class="num" style="color:${PLATFORMS[k].color}">${esc(PLATFORMS[k].name)}</th>`).join('')}<th class="num">價差</th></tr></thead>
+      <tbody>${groups.map(g => {
+        const cells = Object.values(g.cells), min = Math.min(...cells.map(c => c.pay)), max = Math.max(...cells.map(c => c.pay));
+        return `<tr><td>${esc(g.label)}</td>${platsOn.map(k => {
+          const c = g.cells[k];
+          return c ? `<td class="num ${c.pay === min ? 'cheap' : ''}"><a href="${esc(c.url)}" target="_blank" rel="noopener" title="${esc(c.name)}">${money(c.pay)}</a><div class="sub2">${fmtM(c.mv)}</div></td>` : '<td class="num sub2">—</td>';
+        }).join('')}<td class="num">${max > min ? `差 ${money(max - min)}` : '一樣'}</td></tr>`;
+      }).join('')}</tbody></table></div>` : '';
 
   // 全部結果表格
   const viewItems = items.filter(i => state.view === 'all' || i.platform === state.view);
@@ -401,7 +565,14 @@ function render() {
       }).join('')}</tbody></table></div>
     ${viewItems.length > state.limit ? `<button class="more" type="button" id="more">再顯示 ${Math.min(60, viewItems.length - state.limit)} 筆</button>` : ''}` : '';
 
-  el.innerHTML = statusHtml + bestHtml + analysisHtml + tableHtml;
+  const w = watchOf(state.kw);
+  const watchBtn = bests.length ? `<div class="watchbar">${w
+    ? `★ 已在追蹤清單${w.target != null ? `（目標 ${esc(M.label)} ${money(w.target, M.digits)}）` : ''} <button class="link" id="wEdit">改目標價</button>`
+    : `<button type="button" id="wAdd">⭐ 追蹤「${esc(state.kw)}」的價格</button> <span class="sub2">之後每天打開網頁會自動檢查，降到目標價會標出來</span>`}</div>` : '';
+
+  el.innerHTML = statusHtml + watchBtn + bestHtml + analysisHtml + specHtml + tableHtml;
+  $('#wAdd')?.addEventListener('click', () => editWatch(state.kw, M.label));
+  $('#wEdit')?.addEventListener('click', () => editWatch(state.kw, M.label));
 
   el.querySelectorAll('[data-retry]').forEach(b => b.addEventListener('click', () => runPlatform(b.dataset.retry, state.kw, state.token)));
   el.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.view; state.limit = 60; render(); }));
@@ -419,13 +590,62 @@ function render() {
   $('#more')?.addEventListener('click', () => { state.limit += 60; render(); });
 }
 
+// ---------- 更新紀錄（每次升版在最上面加一筆）----------
+// 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
+const CHANGELOG = [
+  { v: '1.3.0', d: '2026-12-04', items: [
+    { t: '同規格比價表',
+      how: '搜尋後往下捲，「價格分析」下面有一張表，把同樣份量（例如「每包10抽 × 120包」）在各平台的最低價排成一列，綠色是最便宜的，最後一欄是價差。',
+      why: '「各平台最划算」比的是單價，可能是 A 平台 120 包對上 B 平台 480 包的整箱，份量不一定是你要的。這張表讓你直接看「同一包」在哪裡買最便宜。' },
+    { t: '價格紀錄',
+      how: '不用做任何事。每次搜尋會自動記下最低單價，下次查同樣的東西，「重點」會告訴你比上次便宜或貴了多少，以及你查過最便宜是哪天、哪個平台。',
+      why: '囤貨最怕買在高點。有紀錄就知道現在的價格算不算便宜，不划算可以等一等。紀錄只存在你自己的瀏覽器，從今天開始累積。' },
+    { t: '追蹤清單＋目標價',
+      how: '搜尋後按結果上方的「⭐ 追蹤」，可以填目標價（例如每100抽 2.5 元，也可以不填）。追蹤清單會出現在搜尋框下面，每天第一次打開網頁會自動檢查一輪，到價的那一列會變綠、標「✅ 到價了」。也可以按「全部重新檢查」。',
+      why: '衛生紙、洗衣精這種常買的東西不用每次重新搜，打開網頁就知道哪個降價了。自動檢查不會開背景分頁，所以酷澎、蝦皮偶爾會漏掉，想看完整結果點商品名稱重新搜尋即可。' },
+    { t: '更新紀錄', how: '網頁最下面版本號旁邊點「更新紀錄」，可以看每一版改了什麼。', why: '讓你知道每次更新多了什麼、要怎麼用。' },
+  ] },
+  { v: '1.2.1', d: '2026-12-04', items: ['PChome 同一個賣場多種規格同價（例如 15~30包都賣 $89）時，改用數量最多的規格計算，並提醒下單選最多的。'] },
+  { v: '1.2.0', d: '2026-12-04', items: [
+    { t: '「💰 我的省錢設定」算到手價',
+      how: '點搜尋框下面的「💰 我的省錢設定」，依自己的情況填各平台的單買運費、滿多少免運、信用卡或點數回饋 %。填了之後就會改用到手價比較，表格多一欄「到手價」，沒到門檻會提示「差 $X 免運」。',
+      why: '只比標價常常會選錯：便宜 $10 但要付 $60 運費，或是某個平台你的卡回饋比較多。每個人的卡和會員不同，所以讓你自己填。' },
+    { t: '避免選錯最划算',
+      how: '不用做任何事。價格比行情便宜一半以上、數量寫成範圍（例如 15~30 包）或蝦皮多規格的商品，會標 ⚠ 並先不選為最划算。確認數量後點表格裡的數量修正，就會列入比較。',
+      why: '只要有一筆數量算錯，「最划算」就會選錯，你可能會買到其實比較貴的東西。' },
+    { t: '顯示更多賣場資訊',
+      how: '表格裡的商品下面會多出標籤：momo 店+ 賣家名稱、預購（橘色）、超取免運、滿額折、PChome 可用折價券（綠色）。',
+      why: 'momo 有一半以上的結果其實是店+ 第三方賣家，出貨和運費不同；預購要等比較久；有折價券的結帳時還能再便宜。' },
+  ] },
+  { v: '1.1.0', d: '2026-12-03', items: ['蝦皮可以只看商城（預設開啟）。', '網頁最下面顯示版本號。'] },
+  { v: '1.0.0', d: '2026-12-03', items: ['第一版：一次比 momo、PChome、酷澎、蝦皮，自動換算每100抽、每包等單位價格。'] },
+];
+const logItem = t => typeof t === 'string' ? `<li>${esc(t)}</li>`
+  : `<li><b>${esc(t.t)}</b>${t.how ? `<div class="clhow"><span>怎麼用</span>${esc(t.how)}</div>` : ''}${t.why ? `<div class="clwhy"><span>為什麼</span>${esc(t.why)}</div>` : ''}</li>`;
+const logHtml = list => list.map(c => `<div class="cl"><b>${esc(c.v)}</b> <span class="sub2">${esc(c.d)}</span><ul>${c.items.map(logItem).join('')}</ul></div>`).join('');
+function renderVersion() {
+  $('#ver').innerHTML = `網頁版本 ${APP_VERSION}${bridge.version ? `・連線元件 ${esc(bridge.version)}` : ''}・<button class="link" id="showLog">更新紀錄</button><div id="changelog" hidden>${logHtml(CHANGELOG)}</div>`;
+  $('#showLog').addEventListener('click', () => { const c = $('#changelog'); c.hidden = !c.hidden; });
+}
+// 朋友更新後第一次打開：顯示這次更新了什麼
+function renderWhatsNew() {
+  // 以前用過（有搜尋紀錄或設定）但沒有記錄看過哪一版的，當作上一版 1.2.1
+  const seen = store.get('seenVersion', null) || (history.length || localStorage.getItem('pc_settings') ? '1.2.1' : APP_VERSION);
+  const fresh = CHANGELOG.filter(c => newer(c.v, seen));
+  if (!fresh.length) { store.set('seenVersion', APP_VERSION); $('#whatsnew').innerHTML = ''; return; }
+  $('#whatsnew').innerHTML = `<div class="banner ok whatsnew"><h2>🆕 已更新到 ${APP_VERSION}，這次新增：</h2>${logHtml(fresh)}
+    <button type="button" id="seenOk">知道了</button></div>`;
+  $('#seenOk').addEventListener('click', () => { store.set('seenVersion', APP_VERSION); $('#whatsnew').innerHTML = ''; });
+}
+
 // ---------- 啟動 ----------
 $('#search-form').addEventListener('submit', e => { e.preventDefault(); search($('#kw').value); });
-$('#ver').textContent = `網頁版本 ${APP_VERSION}`;
-renderControls(); renderHistory(); render();
+renderVersion(); renderWhatsNew();
+renderControls(); renderHistory(); renderWatch(); render();
 waitForBridge(2000).then(ok => {
-  renderBanner();
-  if (bridge.version) $('#ver').textContent = `網頁版本 ${APP_VERSION}・連線元件 ${bridge.version}`;
+  renderBanner(); renderVersion();
   const q = new URLSearchParams(location.search).get('q');
   if (q && (ok || MOCK)) { $('#kw').value = q; search(q); }
+  // 追蹤清單：每天第一次打開自動檢查一次
+  if ((ok || MOCK) && watch.length && store.get('watchChecked', '') !== today()) setTimeout(checkWatch, q ? 8000 : 500);
 });
