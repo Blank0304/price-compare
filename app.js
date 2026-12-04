@@ -1,7 +1,7 @@
 ﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.5.0';
+import { PLATFORMS, parseQty, matchesAll, containsAny, useRangeMax } from './parsers.js?v=1.5.1';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -498,7 +498,7 @@ function render() {
     const shown = items.filter(i => i.platform === k).length;
     return `<div class="card st ${r.status === 'err' ? 'err' : ''}" style="--pc:${p.color}">
       <b>${r.status === 'loading' ? '<span class="spin"></span>' : ''}${esc(p.name)}</b>
-      <span class="msg">${esc(r.msg)}${r.status === 'ok' && r.items.length && shown !== r.items.length ? `，符合條件 ${shown} 筆` : ''}${extra}</span>
+      <span class="msg">${esc(r.msg)}${r.status === 'ok' && r.items.length && shown !== r.items.length ? `，符合條件 ${shown} 筆` : ''}${r.status === 'ok' && r.items.length && !shown && settings.strict && r.items.every(it => !matchesAll(it.name, state.kw)) ? '<br><span class="sub2">都被「標題要包含所有關鍵字」擋掉了，可以取消勾選，或把關鍵字拆短一點（例如「美若康 保養液」）</span>' : ''}${extra}</span>
       ${r.status !== 'off' ? `<a class="sub2" href="${esc(p.searchPage(state.kw, settings))}" target="_blank" rel="noopener">開原始搜尋頁 ↗</a>` : ''}
     </div>`;
   }).join('')}</div>`;
@@ -656,6 +656,7 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '1.5.1', d: '2026-12-04', items: ['修正：關鍵字打長詞（例如「隱形眼鏡保養液」）時，標題只寫「保養液」的商品會被濾掉，蝦皮常因此顯示 0 筆。現在長詞只要標題有最後三個字就算符合；某平台全部被濾掉時也會提示原因。'] },
   { v: '1.5.0', d: '2026-12-04', items: [
     { t: '湊免運試算',
       how: '先在「💰 我的省錢設定」填好運費（可以按一鍵填入）。沒到免運門檻的商品，到手價下面會寫「買 2 組免運，每組 $X」；如果湊免運之後比目前的最划算還便宜，「重點」會出現 💡 湊免運更省，告訴你買幾組、每組到手多少。最多算到 5 組。',

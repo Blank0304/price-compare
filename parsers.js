@@ -287,9 +287,12 @@ export function parseQty(name) {
 }
 
 // 關鍵字是否都出現在標題（不分大小寫、全半形）
+// 標題要包含所有關鍵字。很長的中文詞（5 字以上，例如「隱形眼鏡保養液」）賣家常只寫後半段（「保養液」），
+// 所以標題有最後 3 個字也算符合
 export function matchesAll(name, kw) {
   const n = toHalf(name).toLowerCase();
-  return toHalf(kw).toLowerCase().split(/\s+/).filter(Boolean).every(t => n.includes(t));
+  return toHalf(kw).toLowerCase().split(/\s+/).filter(Boolean).every(t =>
+    n.includes(t) || (/^[一-鿿]{5,}$/.test(t) && n.includes(t.slice(-3))));
 }
 export function containsAny(name, words) {
   const n = toHalf(name).toLowerCase();
