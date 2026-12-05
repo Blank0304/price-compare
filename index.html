@@ -320,6 +320,11 @@
   @media (prefers-reduced-motion: reduce) { .empty-hint .pig { animation: none; } }
 
   footer { border-top: 1.5px dashed var(--line); padding-top: 16px; }
+  .backupcard { margin-top: 8px; color: var(--ink); display: grid; gap: 8px; }
+  .bkrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .bkrow textarea { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: 10px; resize: vertical; }
+  .filebtn { display: inline-block; cursor: pointer; padding: 6px 14px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; font-weight: 600; }
+  .filebtn:hover { border-color: var(--accent); color: var(--accent); }
   @media (max-width: 640px) {
     header.top h1 { font-size: 22px; } header.top .mascot { width: 46px; height: 46px; font-size: 26px; }
     .clabel { min-width: 0; width: 100%; }
@@ -362,9 +367,11 @@
     <div>・「數量」是從商品名稱自動推算的（例如「10抽x30包x4串」＝120包、1200抽），算錯時點一下數量就能修正。</div>
     <div>・蝦皮多規格商品：符合條件的前 8 筆會讀出每個規格的價格、拆開來比；其餘的顯示最便宜那個規格的價格，會標 ⚠。</div>
     <div>・蝦皮需要先在這個瀏覽器登入；酷澎、蝦皮、屈臣氏偶爾會在背景開一個分頁讀資料，讀完會自動關掉。</div>
+    <div>・屈臣氏等平台標的「買一送一」「第2件4折」「2件77折」會算進單價（用買到優惠件數的平均每件），要一次買那麼多件才有；可在「🔍 篩選」取消。康是美、寶雅的搜尋結果看不到這類活動。</div>
+    <div>・設定和清單只存在這個瀏覽器，換電腦前用最下面的「💾 備份／搬家」存一份。</div>
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.3.1"></script>
+<script type="module" src="./app.js?v=2.4.0"></script>
 </body>
 </html>

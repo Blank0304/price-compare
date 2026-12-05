@@ -303,6 +303,52 @@ export function parse91app(html, platform, origin, shopName) {
   return { items };
 }
 
+// ---------- 多件優惠：從商品標籤看出「買一送一」「第2件4折」「2件77折」「任2件$399」----------
+// 只看平台給的促銷標籤，不看商品名稱（名稱寫「買一送一」通常是已經包好的組合，價格已經含贈品）
+// 回傳 { n: 要買幾件, total: n 件總共多少, label }；看不出來回傳 null
+const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+const toN = s => CN_NUM[s] ?? +s;
+const pctOf = s => { // 「4折」→0.4、「77折」→0.77、「8.5折」→0.85、「半價」→0.5
+  if (/半價/.test(s)) return 0.5;
+  const v = parseFloat(s);
+  if (!(v > 0)) return null;
+  return v < 10 ? v / 10 : v / 100;
+};
+export function parseMultiBuy(tags, price) {
+  if (!price || !Array.isArray(tags)) return null;
+  const deals = [];
+  for (const raw of tags) {
+    const t = toHalf(String(raw || '')).replace(/\s+/g, '');
+    let m;
+    // 買一送一、買2送1
+    if ((m = t.match(/買([一二兩三四五\d])送([一二兩三\d])(?![\d元$])/))) {
+      const a = toN(m[1]), b = toN(m[2]);
+      if (a > 0 && b > 0 && a + b <= 6) deals.push({ n: a + b, total: price * a, label: m[0] });
+    }
+    // 第2件4折、第二件半價、第2件1元
+    if ((m = t.match(/第([二兩三2-5])件(半價|\d+(?:\.\d)?折|\d+元)/))) {
+      const n = toN(m[1]);
+      const extra = /元$/.test(m[2]) ? parseInt(m[2], 10) : price * pctOf(m[2]);
+      if (n >= 2 && extra >= 0) deals.push({ n, total: price * (n - 1) + extra, label: m[0] });
+    }
+    // 2件77折、任選3件85折、滿2件9折（前面不能是「第」）
+    if ((m = t.match(/(?<![第\d$])([二兩三2-5])件(\d+(?:\.\d)?)折/))) {
+      const n = toN(m[1]), p = pctOf(m[2]);
+      if (n >= 2 && p) deals.push({ n, total: price * n * p, label: m[0] });
+    }
+    // 任2件$399、2件499元
+    if ((m = t.match(/(?<![第滿\d$])([二兩三2-5])件\$?(\d{2,5})元?(?!折)/))) {
+      const n = toN(m[1]), total = +m[2];
+      if (n >= 2) deals.push({ n, total, label: m[0] });
+    }
+  }
+  // 合理性：要比原價買 n 件便宜，而且不會便宜到不合理（低於 3 折）
+  const ok = deals.filter(d => d.total < price * d.n && d.total >= price * d.n * 0.3);
+  if (!ok.length) return null;
+  const best = ok.reduce((a, b) => (b.total / b.n < a.total / a.n ? b : a));
+  return { ...best, total: Math.round(best.total * 100) / 100 };
+}
+
 // 蝦皮另一種回應格式（item_basic 是 null，資料在 item_data / item_card_displayed_asset）
 function shopeeNewFormat(it, toPrice) {
   const d = it.item_data, a = it.item_card_displayed_asset || {};

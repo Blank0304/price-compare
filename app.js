@@ -1,7 +1,7 @@
-﻿// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText } from './parsers.js?v=2.3.1';
+// 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText, parseMultiBuy } from './parsers.js?v=2.4.0';
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -15,7 +15,7 @@ const store = {
 };
 const settings = Object.assign({
   platforms: Object.fromEntries(P_KEYS.map(k => [k, true])),
-  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true, cost: {}, coupangWow: false,
+  strict: true, exclude: '', metric: 'auto', hideAds: false, shopeeMall: true, cost: {}, coupangWow: false, multiBuy: true,
 }, store.get('settings', {}));
 // 排除字的快速按鈕（點一下加入／移除）
 const EXCLUDE_QUICK = ['二手', '福利品', '展示品', '拆封', '試用', '隨身'];
@@ -244,8 +244,11 @@ function enrich(it) {
     else if (/^ml$/i.test(h.unit) && !q.totalMl) q.totalMl = total;
     else if (/^g$/i.test(h.unit) && !q.totalG) q.totalG = total;
   }
-  const cost = costOf(it);
-  return { ...it, q, edited: !!ov, cost, pay: useNet() ? cost.net : it.price };
+  // 多件優惠（買一送一、第2件4折…）：用「買到優惠件數」的平均每件價格比；運費、回饋用 n 件的總價算
+  const multi = settings.multiBuy !== false ? parseMultiBuy(it.tags, it.price) : null;
+  const cost = costOf(multi ? { ...it, price: multi.total } : it);
+  const pay = (useNet() ? cost.net : multi ? multi.total : it.price) / (multi ? multi.n : 1);
+  return { ...it, q, edited: !!ov, cost, multi, pay };
 }
 // 到手價＝售價＋運費（沒到免運門檻、商品也沒標免運時）−回饋
 // 酷澎 WOW 會員：酷澎不算運費
@@ -345,7 +348,7 @@ function analyze(resMap, kw) {
   items.forEach(i => {
     i.mv = M.value(i);
     // 湊免運後的單位價（按比例：每組到手價 ÷ 單買到手價）
-    i.bundleMv = i.cost.bundle && i.mv != null && i.pay > 0 ? i.mv * i.cost.bundle.each / i.pay : null;
+    i.bundleMv = i.cost.bundle && i.mv != null && i.cost.net > 0 ? i.mv * i.cost.bundle.each / i.cost.net : null;
   });
   // 防誤判：比整體行情（中位數）便宜一半以上、數量是範圍（15~30包）、蝦皮多規格 → 先不選為最划算
   // 手動修正過數量的視為已確認
@@ -506,11 +509,16 @@ function pickForCart(A) {
 }
 // 一個平台買一批東西的運費：有填省錢設定才算；全部都標免運就不加；滿門檻免運
 // 活動：打折算在每件上，滿額折算在整筆上，免運門檻用折後金額
+// 一件商品買 qty 件要多少（有多件優惠時：湊滿的組用優惠價，剩下的用原價）
+const lineTotal = (it, qty) => {
+  const mb = settings.multiBuy !== false && it.multi;
+  return mb ? Math.floor(qty / mb.n) * mb.total + (qty % mb.n) * it.price : it.price * qty;
+};
 function shipFor(k, picked) {
   const c = settings.cost[k] || {};
   const pp = promoPct(k), pf = promoFree(k);
   const fee = k === 'coupang' && settings.coupangWow ? 0 : +c.fee || 0, free = pf ?? (+c.free || 0), rebate = +c.rebate || 0;
-  const raw = picked.reduce((s, x) => s + x.it.price * x.qty, 0);
+  const raw = picked.reduce((s, x) => s + lineTotal(x.it, x.qty), 0);
   const disc = pp ? Math.round(raw * pp.pct) / 100 : raw;
   const pm = promoMinus(k, disc);
   const sub = Math.max(0, disc - (pm ? +pm.off : 0));
@@ -580,7 +588,7 @@ function renderCart() {
       ${R.rows.map(r => {
         const prices = R.plats.map(k => r.picks[k]?.price).filter(Boolean), min = Math.min(...prices);
         remember(Object.values(r.picks));
-        return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(i.price * r.qty)}</a><div class="sub2">${esc(i.q.label)}</div>${buyBtn(i)}</td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
+        return `<tr><td>${esc(r.kw)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td>${R.plats.map(k => { const i = r.picks[k]; return i ? `<td class="num ${i.price === min ? 'cheap' : ''}"><a href="${esc(i.url)}" target="_blank" rel="noopener" title="${esc(i.name)}">${f(lineTotal(i, r.qty))}</a><div class="sub2">${esc(i.q.label)}${i.multi && settings.multiBuy !== false && r.qty >= i.multi.n ? `・🎁${esc(i.multi.label)}` : ''}</div>${buyBtn(i)}</td>` : '<td class="num sub2">沒找到</td>'; }).join('')}</tr>`;
       }).join('')}
       <tr class="sum"><td>小計</td>${R.single.map(s => `<td class="num">${s.raw ? f(s.raw) : '—'}${s.missing ? `<div class="sub2">缺 ${s.missing} 樣</div>` : ''}</td>`).join('')}</tr>
       ${R.single.some(s => s.promoSave > 0 || s.minusGap) ? `<tr class="sum"><td>🎉 活動</td>${R.single.map(s => `<td class="num sub2">${s.promoSave > 0 ? `<span class="promotxt">−${money(s.promoSave, s.promoSave % 1 ? 1 : 0)}</span><br>${esc(s.promos.join('＋'))}` : ''}${s.minusGap && s.raw ? `<br>再買 ${f(s.minusGap.gap)} 可${esc(s.minusGap.label)}` : ''}</td>`).join('')}</tr>` : ''}
@@ -612,7 +620,7 @@ const buyBtn = i => inBuy(itemKey(i)) ? '<span class="buyed">✓ 要買</span>'
 function addToBuy(key) {
   const i = itemMap.get(key);
   if (!i || inBuy(key)) return;
-  buy.push({ key, platform: i.platform, name: i.name, price: i.price, url: i.url, img: i.img, qtyLabel: i.q?.label || '', tags: (i.tags || []).filter(t => /免運/.test(t)), qty: 1, done: false, d: today() });
+  buy.push({ key, platform: i.platform, name: i.name, price: i.price, url: i.url, img: i.img, qtyLabel: i.q?.label || '', tags: (i.tags || []).filter(t => /免運/.test(t)), multi: i.multi || null, qty: i.multi ? i.multi.n : 1, done: false, d: today() });
   store.set('buy', buy); renderBuy();
 }
 // 「＋要買」按鈕：用事件委派，畫面重畫也不用重新綁
@@ -624,6 +632,27 @@ document.addEventListener('click', e => {
   render(); // 同一件商品在其他地方的按鈕也一起變成「✓ 要買」
   if (cartState.result) renderCart();
 });
+// 要買清單的分享文字：還沒買的，依平台分組，附小計、運費和連結
+function buyShareText() {
+  const net = useNet();
+  const d = new Date();
+  const lines = [`【比價小幫手・要買清單】${d.getMonth() + 1}/${d.getDate()}`];
+  let grand = 0;
+  P_KEYS.forEach(k => {
+    const todo = buy.filter(b => b.platform === k && !b.done);
+    if (!todo.length) return;
+    const s = shipFor(k, todo.map(b => ({ it: b, qty: b.qty })));
+    grand += s.total;
+    const extra = [s.promoSave > 0 ? `活動 −${money(s.promoSave)}` : '', net ? (s.ship ? `運費 +${money(s.ship)}` : '免運') : '', s.back ? `回饋 −${money(s.back)}` : ''].filter(Boolean).join('，');
+    lines.push('', `▸ ${PLATFORMS[k].name}：${money(s.total)}${extra ? `（${extra}）` : ''}`);
+    todo.forEach(b => {
+      const mb = settings.multiBuy !== false && b.multi;
+      lines.push(`・${b.name}${b.qtyLabel ? `（${b.qtyLabel}）` : ''} ${money(b.price)} ×${b.qty}${mb ? `，${mb.label}` : ''}`, `  ${b.url}`);
+    });
+  });
+  lines.push('', `預估共 ${money(grand)}${net ? '（含運費、回饋）' : '（沒算運費）'}，價格是加入清單時的價格，下單前請確認。`);
+  return lines.join('\n');
+}
 function renderBuy() {
   const el = $('#buy');
   if (!el) return;
@@ -641,12 +670,13 @@ function renderBuy() {
         <input type="checkbox" data-bdone="${esc(b.key)}" ${b.done ? 'checked' : ''} title="買好了打勾">
         <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
         <a href="${esc(b.url)}" target="_blank" rel="noopener" title="${esc(b.name)}">${esc(b.name)}</a>
-        <span class="sub2">${esc(b.qtyLabel)}・${mmdd(b.d)} 加入</span>
+        <span class="sub2">${esc(b.qtyLabel)}・${mmdd(b.d)} 加入${b.multi && settings.multiBuy !== false ? `・<span class="promotxt">🎁 ${esc(b.multi.label)}：買 ${b.multi.n} 件 ${money(b.multi.total)}</span>` : ''}</span>
         <span class="bprice">${money(b.price)} ×<input type="number" min="1" max="50" value="${b.qty}" data-bqty="${esc(b.key)}"></span>
         <button type="button" class="link" data-bdel="${esc(b.key)}" title="移除">✕</button></div>`).join('')}</div>`;
   }).join('');
   const doneN = buy.filter(b => b.done).length;
   el.innerHTML = `<div class="card buycard"><div class="watchhead"><b>✅ 已決定要買</b> <span class="sub2">還沒買 ${buy.length - doneN} 樣，預估 <b>${money(grand)}</b>${net ? '（含運費、回饋）' : ''}</span>
+      ${buy.length > doneN ? '<button type="button" id="buyLine">💬 傳到 LINE</button> <button type="button" class="link" id="buyCopy">複製清單</button>' : ''}
       ${doneN ? `<button type="button" class="link" id="buyClear">清掉已買的 ${doneN} 樣</button>` : ''}</div>
     ${html}
     <div class="sub2">價格是加入當時的價格，下單前點商品名稱到賣場確認。${net ? '' : '在「💰 我的省錢設定」填運費，就會幫你算差多少免運。'}</div></div>`;
@@ -656,6 +686,13 @@ function renderBuy() {
   el.querySelectorAll('[data-bqty]').forEach(c => c.addEventListener('change', () => { find(c.dataset.bqty).qty = Math.max(1, +c.value || 1); save(); }));
   el.querySelectorAll('[data-bdel]').forEach(c => c.addEventListener('click', () => { buy = buy.filter(b => b.key !== c.dataset.bdel); save(); render(); }));
   $('#buyClear')?.addEventListener('click', () => { buy = buy.filter(b => !b.done); save(); render(); });
+  $('#buyLine')?.addEventListener('click', () => window.open(`https://line.me/R/share?text=${encodeURIComponent(buyShareText())}`, '_blank', 'noopener'));
+  $('#buyCopy')?.addEventListener('click', async e => {
+    const b = e.target;
+    try { await navigator.clipboard.writeText(buyShareText()); b.textContent = '✅ 已複製'; }
+    catch { prompt('複製下面的文字：', buyShareText()); }
+    setTimeout(() => { b.textContent = '複製清單'; }, 2500);
+  });
 }
 
 // ---------- 同規格比價：同樣份量在各平台的最低價 ----------
@@ -688,10 +725,11 @@ function buildShareText({ M, byPlat, winner, net }) {
   const f = v => money(v, M.digits);
   const d = new Date();
   const lines = [`【比價小幫手】${state.kw}（${d.getMonth() + 1}/${d.getDate()}，依${M.label}${net ? '・到手價' : ''}）`];
-  if (winner) lines.push(`🏆 最划算：${PLATFORMS[winner.platform].name} ${M.m === 'price' ? '' : M.label + ' '}${f(winner.mv)}（${winner.q.label}，${money(winner.price)}）`, winner.url);
+  const mt = i => i.multi ? `，${i.multi.label}要買${i.multi.n}件` : '';
+  if (winner) lines.push(`🏆 最划算：${PLATFORMS[winner.platform].name} ${M.m === 'price' ? '' : M.label + ' '}${f(winner.mv)}（${winner.q.label}，${money(winner.price)}${mt(winner)}）`, winner.url);
   P_KEYS.filter(k => settings.platforms[k] && byPlat[k][0] && byPlat[k][0] !== winner).forEach(k => {
     const b = byPlat[k][0];
-    lines.push(`・${PLATFORMS[k].name}：${f(b.mv)}（${b.q.label}，${money(b.price)}）${b.url}`);
+    lines.push(`・${PLATFORMS[k].name}：${f(b.mv)}（${b.q.label}，${money(b.price)}${mt(b)}）${b.url}`);
   });
   lines.push('', `自己查：${location.origin}${location.pathname}?q=${encodeURIComponent(state.kw)}`);
   return lines.join('\n');
@@ -780,6 +818,7 @@ function renderControls() {
       <label class="inline"><input type="checkbox" id="strict" ${settings.strict ? 'checked' : ''}>標題要包含所有關鍵字</label>
       <label class="inline" title="蝦皮商城＝品牌官方、大型通路等認證賣場，排除個人賣家和代購"><input type="checkbox" id="shopeeMall" ${settings.shopeeMall ? 'checked' : ''}>蝦皮只看商城</label>
       <label class="inline"><input type="checkbox" id="hideAds" ${settings.hideAds ? 'checked' : ''}>隱藏廣告</label>
+      <label class="inline" title="平台標籤寫「買一送一」「第2件4折」「2件77折」時，用買到優惠件數的平均每件價格來比"><input type="checkbox" id="multiBuy" ${settings.multiBuy !== false ? 'checked' : ''}>🎁 多件優惠算進單價</label>
       <label class="inline">比較基準 <select id="metric">${metricOptions()}</select></label></div>
     <div class="crow"><span class="clabel">🚫 不要的字</span>
       <span class="inline excl"><input type="text" id="exclude" value="${esc(settings.exclude)}" placeholder="空格分開，例如：濕紙巾 紙手帕" size="20">
@@ -818,6 +857,7 @@ function renderControls() {
   }));
   $('#strict').addEventListener('change', e => { settings.strict = e.target.checked; save(); });
   $('#hideAds').addEventListener('change', e => { settings.hideAds = e.target.checked; save(); });
+  $('#multiBuy').addEventListener('change', e => { settings.multiBuy = e.target.checked; save(); renderBuy(); if (cartState.result) renderCart(); });
   $('#shopeeMall').addEventListener('change', e => {
     settings.shopeeMall = e.target.checked; save();
     if (state.kw && settings.platforms.shopee) runPlatform('shopee', state.kw, state.token);
@@ -894,6 +934,7 @@ function render() {
 
   // 各平台最划算
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
+  const multiNote = i => i.multi ? `<br><span class="promotxt">🎁 ${esc(i.multi.label)}：買 ${i.multi.n} 件 ${money(i.multi.total)}，每件 ${money(i.multi.total / i.multi.n, i.multi.total % i.multi.n ? 1 : 0)}</span>` : '';
   const costNote = i => [i.cost.promoSave > 0 ? `🎉 ${i.cost.promos.join('＋')} −${money(i.cost.promoSave, i.cost.promoSave % 1 ? 1 : 0)}` : '', i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
   const bestHtml = `<h2 class="sec"><span class="ico">🏆</span>各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
@@ -906,8 +947,8 @@ function render() {
         <img src="${esc(b.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
         <div class="name" title="${esc(b.name)}">${esc(b.name)}</div>
         <div class="metric">${fmtM(b.mv)} <small>${M.m === 'price' ? '' : esc(M.label)}</small></div>
-        <div class="price">售價 ${money(b.price)}${b.origPrice && b.origPrice > b.price ? ` <s>${money(b.origPrice)}</s>` : ''}・${esc(b.q.label)}${b.priceRange ? ' ⚠多規格' : ''}
-          ${net ? `<br><b>到手 ${money(b.cost.net)}</b>${costNote(b).length ? `（${costNote(b).join('・')}）` : ''}` : ''}<br>${esc(b.shop)}</div>
+        <div class="price">售價 ${money(b.price)}${b.origPrice && b.origPrice > b.price ? ` <s>${money(b.origPrice)}</s>` : ''}・${esc(b.q.label)}${b.priceRange ? ' ⚠多規格' : ''}${multiNote(b)}
+          ${net ? `<br><b>${b.multi ? `買 ${b.multi.n} 件到手` : '到手'} ${money(b.cost.net)}</b>${costNote(b).length ? `（${costNote(b).join('・')}）` : ''}` : ''}<br>${esc(b.shop)}</div>
         ${b.sus ? '<div class="susnote">⚠ 這個平台找不到數量確定的商品，數量或價格請點進去確認</div>' : ''}
         <a class="go" href="${esc(b.url)}" target="_blank" rel="noopener">前往賣場</a>
         <div class="buyrow">${buyBtn(b)}</div>
@@ -933,6 +974,9 @@ function render() {
     const sus = items.filter(i => i.sus && i.mv != null).length;
     if (sus) facts.push(`有 ${sus} 筆價格比行情便宜一半以上、數量寫成範圍，或是蝦皮多規格，<b>先不選為最划算</b>（表格裡標 ⚠；確認後點數量修正，就會列入比較）。`);
     if (net) facts.push(`已把你填的運費和回饋算進去（到手價）${settings.coupangWow ? '，酷澎以 WOW 會員不算運費' : ''}；折價券沒有算。`);
+    const multiN = items.filter(i => i.multi && i.mv != null).length;
+    if (multiN) facts.push(`🎁 有 ${multiN} 筆有平台標的多件優惠（買一送一、第2件4折、2件77折…），單價是用「買到優惠件數的平均每件」算的，<b>要一次買那麼多件才有這個價</b>。不想算進去，可以在上面「🔍 篩選」取消勾選「多件優惠算進單價」。`);
+    else if (settings.multiBuy !== false && items.some(i => i.platform === 'cosmed' || i.platform === 'poya')) facts.push('康是美、寶雅的搜尋結果不會顯示買一送一這類活動，如果賣場頁有寫，請自己換算。');
     const livePromos = P_KEYS.filter(k => settings.platforms[k]).flatMap(k => activePromos(k));
     if (livePromos.length) facts.push(`🎉 已套用你填的活動：${livePromos.map(p => `${esc(PLATFORMS[p.platform].name)} ${esc(promoLabel(p))}${p.end ? `（到 ${mdText(p.end)}）` : ''}`).join('、')}。活動常有排除商品，結帳時以實際為準。`);
     // 湊免運：一次買幾組到門檻後，有沒有比目前最划算更便宜
@@ -1010,10 +1054,10 @@ function render() {
           <td class="prod"><img src="${esc(i.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'"><div>
             <a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.name)}</a>
             <div class="sub2">${esc(i.shop)}${i.sold ? '・' + esc(i.sold) : ''} ${buyBtn(i)}</div>
-            <div>${(i.tags || []).map(t => `<span class="tag ${tagCls(t)}">${esc(t)}</span>`).join('')}${i.priceRange ? '<span class="tag w">⚠ 多規格，顯示最低價</span>' : ''}${i.odd ? '<span class="tag w">⚠ 比行情便宜一半以上，請確認數量</span>' : ''}</div></div></td>
+            <div>${(i.tags || []).map(t => `<span class="tag ${tagCls(t)}">${esc(t)}</span>`).join('')}${i.multi ? `<span class="tag p" title="已算進單價：要一次買 ${i.multi.n} 件才有這個價格">🎁 買 ${i.multi.n} 件每件 ${money(i.multi.total / i.multi.n, i.multi.total % i.multi.n ? 1 : 0)}</span>` : ''}${i.priceRange ? '<span class="tag w">⚠ 多規格，顯示最低價</span>' : ''}${i.odd ? '<span class="tag w">⚠ 比行情便宜一半以上，請確認數量</span>' : ''}</div></div></td>
           <td><button type="button" class="qty ${i.q.uncertain || i.priceRange ? 'warn' : ''} ${i.edited ? 'edited' : ''}" data-key="${esc(itemKey(i))}" data-label="${esc(i.q.label)}" title="點一下修正數量">${esc(i.q.label)}${i.q.uncertain ? ' ?' : ''}</button></td>
           <td class="num">${money(i.price)}${i.origPrice && i.origPrice > i.price ? `<div class="sub2"><s>${money(i.origPrice)}</s></div>` : ''}</td>
-          ${net ? `<td class="num">${money(i.cost.net)}<div class="sub2">${costNote(i).join('<br>')}</div></td>` : ''}
+          ${net ? `<td class="num">${i.multi ? `<span class="sub2">買${i.multi.n}件</span> ` : ''}${money(i.cost.net)}<div class="sub2">${costNote(i).join('<br>')}</div></td>` : ''}
           <td class="num"><b>${fmtM(i.mv)}</b></td>
           <td class="num">${i.rating ? '★' + i.rating : ''}${i.ratingCount ? `<div class="sub2">${i.ratingCount.toLocaleString()} 則</div>` : ''}</td>
         </tr>`;
@@ -1061,6 +1105,17 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.4.0', d: '2026-12-05', items: [
+    { t: '🎁 買一送一、第2件折扣算進單價',
+      how: '不用做任何事。平台在商品上標「買一送一」「第2件4折」「2件77折」「任2件$399」時，會用「買到優惠件數的平均每件價格」來比，商品下面會寫「🎁 買 2 件每件 $X」，卡片上也會寫要買幾件。按「＋要買」時數量會自動填成優惠件數。不想算進去，在「🔍 篩選」取消勾選「🎁 多件優惠算進單價」。目前屈臣氏最常有；康是美、寶雅的搜尋結果看不到這類活動，要自己看賣場頁。',
+      why: '藥妝店常常買一送一，之前只顯示標籤、單價還是用一件算，明明最便宜卻比輸別人。「滿 $588 享 85 折」這種要湊金額的不算進去，因為要看你一起買了什麼。' },
+    { t: '💾 備份／搬家',
+      how: '網頁最下面「網頁版本」旁邊點「💾 備份／搬家」：按「存成檔案」會下載一個備份檔；或按「複製成文字」傳到 LINE 給自己。到新電腦（或新瀏覽器）打開網頁，同一個地方按「從檔案匯入」選那個檔，或把文字貼上按「匯入文字」，就回來了。',
+      why: '設定、活動折扣、追蹤清單、要買清單、價格紀錄都只存在瀏覽器裡，換電腦或清除瀏覽資料就全部不見了。' },
+    { t: '💬 要買清單傳到 LINE',
+      how: '「✅ 已決定要買」上面按「💬 傳到 LINE」選要傳給誰，或按「複製清單」自己貼。內容是還沒買的商品，依平台分組，有每個平台的小計、運費和商品連結。',
+      why: '常常是請家人幫忙下單，或跟朋友一起湊免運，直接傳整份清單最快。' },
+  ] },
   { v: '2.3.1', d: '2026-12-05', items: ['「各平台最划算」每張卡片的「前往賣場」按鈕高度對齊；卡片下面原本的「其次」改成「這家的第 2、3 便宜」，每行標「第2」「第3」，意思是同一個平台裡第二、第三划算的商品，可以當備選。'] },
   { v: '2.3.0', d: '2026-12-05', items: [
     { t: '新外觀：溫馨可愛風 🐷',
@@ -1085,7 +1140,7 @@ const CHANGELOG = [
   { v: '2.0.0', d: '2026-12-04', items: [
     { t: '新增屈臣氏、康是美、寶雅',
       how: '網頁上方會出現「連線元件有新版本」，點「點這裡更新」→ 在跳出的頁面按「更新」，再重新整理這頁。之後搜尋就會一起比 7 個平台。不想比的平台可以在搜尋框下面取消勾選。屈臣氏偶爾會在背景開一個分頁讀資料，讀完會自動關掉。',
-      why: '日用品、保養品常常是藥妝店比較便宜，尤其有買一送一的時候。屈臣氏的「買一送一」會顯示在商品標籤上，但還沒有算進單價，記得自己除以 2。' },
+      why: '日用品、保養品常常是藥妝店比較便宜，尤其有買一送一的時候。屈臣氏的「買一送一」會顯示在商品標籤上（2.4.0 起會自動算進單價）。' },
     { t: '蝦皮多規格拆開比',
       how: '不用做任何事（要先更新連線元件）。蝦皮一個賣場有好幾種規格（例如 15包／30包）時，會讀出每個規格各自的價格，拆成一個規格一筆來比，商品名稱後面會寫【規格名稱】。為了不被蝦皮擋，只讀符合條件的前 8 個多規格商品。',
       why: '之前蝦皮多規格只拿得到「最低價」，對不上是哪個規格，只能標 ⚠ 不列入比較，蝦皮常常因此比不到。' },
@@ -1160,8 +1215,60 @@ const logItem = t => typeof t === 'string' ? `<li>${esc(t)}</li>`
   : `<li><b>${esc(t.t)}</b>${t.how ? `<div class="clhow"><span>怎麼用</span>${esc(t.how)}</div>` : ''}${t.why ? `<div class="clwhy"><span>為什麼</span>${esc(t.why)}</div>` : ''}</li>`;
 const logHtml = list => list.map(c => `<div class="cl"><b>${esc(c.v)}</b> <span class="sub2">${esc(c.d)}</span><ul>${c.items.map(logItem).join('')}</ul></div>`).join('');
 function renderVersion() {
-  $('#ver').innerHTML = `網頁版本 ${APP_VERSION}${bridge.version ? `・連線元件 ${esc(bridge.version)}` : ''}・<button class="link" id="showLog">更新紀錄</button><div id="changelog" hidden>${logHtml(CHANGELOG)}</div>`;
+  $('#ver').innerHTML = `網頁版本 ${APP_VERSION}${bridge.version ? `・連線元件 ${esc(bridge.version)}` : ''}・<button class="link" id="showLog">更新紀錄</button>・<button class="link" id="showBackup">💾 備份／搬家</button><div id="changelog" hidden>${logHtml(CHANGELOG)}</div><div id="backup" hidden></div>`;
   $('#showLog').addEventListener('click', () => { const c = $('#changelog'); c.hidden = !c.hidden; });
+  $('#showBackup').addEventListener('click', () => { const b = $('#backup'); b.hidden = !b.hidden; if (!b.hidden) renderBackup(); });
+}
+
+// ---------- 備份／搬家：把存在這個瀏覽器的東西（設定、活動、追蹤、要買清單、價格紀錄…）匯出成檔案或文字，換電腦再匯入 ----------
+const BACKUP_NAMES = { settings: '設定（平台、篩選、運費、活動折扣）', overrides: '手動修正的數量', history: '搜尋紀錄', pricelog: '價格紀錄', watch: '追蹤清單', cart: '購物清單', buy: '已決定要買' };
+function backupData() {
+  const data = {};
+  for (let n = 0; n < localStorage.length; n++) {
+    const k = localStorage.key(n);
+    if (k.startsWith('pc_')) data[k.slice(3)] = localStorage.getItem(k);
+  }
+  return { app: 'price-compare', v: APP_VERSION, d: todayStr(), data };
+}
+const backupSummary = data => Object.keys(BACKUP_NAMES).filter(k => data[k]).map(k => {
+  let n = ''; try { const v = JSON.parse(data[k]); if (Array.isArray(v)) n = ` ${v.length} 筆`; else if (k !== 'settings' && v && typeof v === 'object') n = ` ${Object.keys(v).length} 筆`; } catch { /* ignore */ }
+  return BACKUP_NAMES[k] + n;
+}).join('、');
+function renderBackup() {
+  const b = backupData();
+  $('#backup').innerHTML = `<div class="card backupcard"><b>💾 備份／搬家</b>
+    <div class="sub2">設定、活動折扣、追蹤清單、要買清單、價格紀錄都只存在<b>這個瀏覽器</b>。換電腦、換瀏覽器或清除瀏覽資料前，先存一份；到新的地方按「匯入」就回來了。</div>
+    <div class="sub2">目前有：${esc(backupSummary(b.data)) || '還沒有資料'}</div>
+    <div class="bkrow"><button type="button" id="bkSave">⬇ 存成檔案</button> <button type="button" class="link" id="bkCopy">複製成文字（可以傳 LINE 給自己）</button></div>
+    <div class="bkrow"><label class="filebtn">⬆ 從檔案匯入<input type="file" id="bkFile" accept=".json,application/json,text/plain" hidden></label>
+      <span class="sub2">或把複製的文字貼在這裡：</span><textarea id="bkText" rows="2" placeholder="貼上備份文字"></textarea><button type="button" id="bkPaste">匯入文字</button></div>
+    <div class="sub2" id="bkMsg"></div></div>`;
+  const msg = t => { $('#bkMsg').innerHTML = t; };
+  const text = () => JSON.stringify(backupData());
+  $('#bkSave').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text()], { type: 'application/json' }));
+    a.download = `比價小幫手備份-${todayStr()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    msg('✅ 已存成檔案（在「下載」資料夾），換電腦時用「從檔案匯入」。');
+  });
+  $('#bkCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text()); msg('✅ 已複製，可以貼到 LINE 的「Keep 筆記」或傳給自己，新電腦再貼回來。'); }
+    catch { $('#bkText').value = text(); $('#bkText').select(); msg('沒辦法自動複製，文字放在上面的框裡了，請自己全選複製。'); }
+  });
+  const restore = raw => {
+    let j;
+    try { j = JSON.parse(String(raw).trim()); } catch { return msg('⚠ 看不懂這份備份，請確認是完整的備份檔或文字。'); }
+    if (!j || j.app !== 'price-compare' || !j.data || typeof j.data !== 'object') return msg('⚠ 這不是比價小幫手的備份。');
+    if (!confirm(`要匯入 ${j.d || ''} 的備份嗎？\n內容：${backupSummary(j.data) || '（空的）'}\n\n這個瀏覽器目前的設定和清單會被備份裡的取代。`)) return;
+    Object.keys(localStorage).filter(k => k.startsWith('pc_') && k !== 'pc_seenVersion').forEach(k => localStorage.removeItem(k));
+    Object.entries(j.data).forEach(([k, v]) => { if (k !== 'seenVersion' && typeof v === 'string') localStorage.setItem('pc_' + k, v); });
+    msg('✅ 匯入完成，重新載入中…');
+    setTimeout(() => location.reload(), 600);
+  };
+  $('#bkFile').addEventListener('change', async e => { const f = e.target.files[0]; if (f) restore(await f.text()); e.target.value = ''; });
+  $('#bkPaste').addEventListener('click', () => restore($('#bkText').value));
 }
 // 朋友更新後第一次打開：顯示這次更新了什麼
 // 1.3.0 以前沒有記錄版本，從瀏覽器裡留下的設定推算：
