@@ -320,6 +320,19 @@
   @media (prefers-reduced-motion: reduce) { .empty-hint .pig { animation: none; } }
 
   footer { border-top: 1.5px dashed var(--line); padding-top: 16px; }
+  .history { flex-direction: column; align-items: flex-start; }
+  .history > div { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .favrow .clabel { min-width: 0; margin-right: 2px; }
+  .favchip, .hchip { display: inline-flex; align-items: center; }
+  .favchip button[data-h] { background: #fff3cf; border-color: var(--sun); font-weight: 700; font-size: 13px; padding: 3px 12px; border-radius: 999px 0 0 999px; border-right: 0; }
+  .favchip .x, .hchip .pin { font-size: 11px; padding: 2px 7px; border-radius: 0 999px 999px 0; background: #fff; border-color: #f6e2a8; color: var(--muted); }
+  .favchip .x { padding: 3px 8px; border-color: var(--sun); }
+  .hchip button[data-h] { border-radius: 999px 0 0 999px; border-right: 0; }
+  .hchip .pin:hover, .favchip .x:hover { color: var(--accent); }
+  #favToggle.on { background: #fff3cf; border-color: var(--sun); }
+  .tfbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 8px; font-size: 13px; }
+  .tfbar input[type=search] { padding: 5px 12px; border: 1.5px solid var(--line); border-radius: 999px; font: inherit; min-width: 0; }
+  .tfbar input[type=number] { width: 72px; padding: 4px 8px; border: 1.5px solid var(--line); border-radius: 10px; font: inherit; }
   .backupcard { margin-top: 8px; color: var(--ink); display: grid; gap: 8px; }
   .bkrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .bkrow textarea { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: 10px; resize: vertical; }
@@ -372,6 +385,6 @@
     <div id="ver" style="margin-top:8px"></div>
   </footer>
 </div>
-<script type="module" src="./app.js?v=2.4.0"></script>
+<script type="module" src="./app.js?v=2.5.0"></script>
 </body>
 </html>

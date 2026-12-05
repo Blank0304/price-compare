@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         比價小幫手 連線元件
 // @namespace    price-compare-helper
-// @version      1.1.0
+// @version      1.2.0
 // @description  讓「比價小幫手」網頁可以讀取 momo、PChome、酷澎、蝦皮、屈臣氏、康是美、寶雅的搜尋結果。只讀搜尋結果和商品規格價格，不會碰你的帳號、購物車或訂單。
 // @match        https://blank0304.github.io/price-compare/*
 // @match        https://shopee.tw/*
@@ -63,16 +63,30 @@
     }
     if (!id) return;
     const req = GM_getValue('pcb_req_' + id);
-    if (!req || !allowed(req.url) || tabHostOf(req.url) !== host || Date.now() - req.t > 60000) return;
+    const urls = req && (req.urls || [req.url]);
+    if (!urls || !urls.length || !urls.every(u => allowed(u) && tabHostOf(u) === host) || Date.now() - req.t > 60000) return;
     GM_deleteValue('pcb_pending_' + host);
+    const one = async url => {
+      try {
+        const r = await unsafeWindow.fetch(url, { credentials: 'include', headers: isApi(url) ? shopeeHeaders : {} });
+        return { ok: true, status: r.status, text: await r.text(), via: 'tab' };
+      } catch (e) {
+        return { ok: false, error: String(e), via: 'tab' };
+      }
+    };
     const run = async () => {
       await sleep(1200);
       let out;
-      try {
-        const r = await unsafeWindow.fetch(req.url, { credentials: 'include', headers: isApi(req.url) ? shopeeHeaders : {} });
-        out = { ok: true, status: r.status, text: await r.text(), via: 'tab' };
-      } catch (e) {
-        out = { ok: false, error: String(e), via: 'tab' };
+      if (!req.urls) out = await one(req.url);
+      else { // 一次讀好幾個（蝦皮多規格），一個一個慢慢讀，出錯就停
+        const results = [];
+        for (const u of req.urls) {
+          const r = await one(u);
+          results.push(r);
+          if (!r.ok || r.status >= 400) break;
+          await sleep(400);
+        }
+        out = { ok: true, results, via: 'tab' };
       }
       GM_setValue('pcb_res_' + id, out);
     };
@@ -98,13 +112,15 @@
     });
   }
 
+  // url 可以是一個網址，或同一個網站的好幾個網址（陣列，一個分頁讀完）
   function viaTab(url) {
     return new Promise(resolve => {
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-      const tabHost = tabHostOf(url);
+      const many = Array.isArray(url);
+      const tabHost = tabHostOf(many ? url[0] : url);
       const origin = 'https://' + tabHost;
       const resKey = 'pcb_res_' + id;
-      GM_setValue('pcb_req_' + id, { url, t: Date.now() });
+      GM_setValue('pcb_req_' + id, many ? { urls: url, t: Date.now() } : { url, t: Date.now() });
       GM_setValue('pcb_pending_' + tabHost, { id, t: Date.now() });
       let tab = null;
       const finish = v => {
@@ -116,7 +132,7 @@
         resolve(v);
       };
       const listener = GM_addValueChangeListener(resKey, (k, oldV, newV) => { if (newV) finish(newV); });
-      const timer = setTimeout(() => finish({ ok: false, error: 'tab-timeout', via: 'tab' }), 40000);
+      const timer = setTimeout(() => finish({ ok: false, error: 'tab-timeout', via: 'tab' }), many ? 55000 : 40000);
       tab = GM_openInTab(origin + '/#pcb=' + id, { active: false, insert: true, setParent: true });
     });
   }
@@ -127,6 +143,12 @@
     if (!d || typeof d !== 'object' || !isApp()) return;
     if (d.pc === 'pc-ping') return post({ pc: 'pc-hello', version: VERSION });
     if (d.pc !== 'pc-req') return;
+    // 一次好幾個網址：只能用背景分頁、同一個網站、最多 10 個
+    if (Array.isArray(d.urls)) {
+      const okList = d.urls.length && d.urls.length <= 10 && d.urls.every(allowed) && new Set(d.urls.map(tabHostOf)).size === 1;
+      if (!okList) return post({ pc: 'pc-res', id: d.id, ok: false, error: 'not-allowed' });
+      return post({ pc: 'pc-res', id: d.id, ...(await viaTab(d.urls)) });
+    }
     if (!allowed(d.url)) return post({ pc: 'pc-res', id: d.id, ok: false, error: 'not-allowed' });
     const res = d.mode === 'tab' ? await viaTab(d.url) : await direct(d.url);
     post({ pc: 'pc-res', id: d.id, ...res });

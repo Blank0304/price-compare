@@ -271,7 +271,7 @@ export function parseWatsons(text) {
       img: img.startsWith('/') ? 'https://api.watsons.com.tw' + img : img,
       shop: '屈臣氏',
       sold: '',
-      rating: num(p.averageRating) || null,
+      rating: num(p.averageRating) ? Math.round(num(p.averageRating) * 10) / 10 : null,
       ratingCount: null,
       outOfStock: p.stock?.stockLevelStatus === 'outOfStock',
       tags: [...new Set(promo)].slice(0, 3),

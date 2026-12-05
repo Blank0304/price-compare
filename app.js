@@ -1,7 +1,7 @@
 // 每次更新網頁：把下面這行和 index.html 裡的 ?v= 一起改成新版本號
-import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText, parseMultiBuy } from './parsers.js?v=2.4.0';
+import { PLATFORMS, parseQty, matchesAll, missingWords, containsAny, useRangeMax, shopeeDetailUrl, parseShopeeModels, variantQtyText, parseMultiBuy } from './parsers.js?v=2.5.0';
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const MOCK = new URLSearchParams(location.search).has('mock');
 const P_KEYS = Object.keys(PLATFORMS);
 const $ = s => document.querySelector(s);
@@ -66,6 +66,7 @@ const state = {
   kw: '', token: 0,
   res: Object.fromEntries(P_KEYS.map(k => [k, { status: 'idle', items: [], msg: '' }])),
   view: 'all', sortBy: 'metric', sortDir: 1, limit: 60, filteredOpen: null,
+  tf: { q: '', min: '', max: '', free: false, deal: false }, // 全部結果表的快速篩選（每次新搜尋清空）
 };
 
 // ---------- 和 Tampermonkey 連線元件溝通 ----------
@@ -77,6 +78,15 @@ const bridge = {
       const t = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, error: 'timeout' }); }, mode === 'tab' ? 50000 : 30000);
       this.pending.set(id, v => { clearTimeout(t); resolve(v); });
       window.postMessage({ pc: 'pc-req', id, url, mode }, location.origin);
+    });
+  },
+  // 同一個網站的好幾個網址，連線元件開一個背景分頁一次讀完（1.2.0 起）
+  requestMany(urls) {
+    return new Promise(resolve => {
+      const id = 'm' + (++this.seq) + '_' + Date.now();
+      const t = setTimeout(() => { this.pending.delete(id); resolve({ ok: false, error: 'timeout' }); }, 70000);
+      this.pending.set(id, v => { clearTimeout(t); resolve(v); });
+      window.postMessage({ pc: 'pc-req', id, urls }, location.origin);
     });
   },
 };
@@ -174,20 +184,30 @@ async function expandShopeeVariants(items, kw, onMsg, alive) {
   const targets = items.filter(it => it.priceRange && !filterReason(it, kw)).slice(0, SHOPEE_DETAIL_MAX);
   if (!targets.length) return items;
   const expanded = new Map();
-  for (let n = 0; n < targets.length; n++) {
-    if (!alive()) break;
-    const it = targets[n];
-    onMsg(`讀取多規格價格 ${n + 1}/${targets.length}…`);
-    const [shopid, itemid] = it.id.split('_');
-    const res = await bridge.request(shopeeDetailUrl(shopid, itemid), 'direct');
-    const models = res.ok && res.status < 400 ? parseShopeeModels(res.text) : null;
-    if (!models) break;
-    if (models.length) expanded.set(it.id, models.map(m => ({
+  const urlOf = it => { const [shopid, itemid] = it.id.split('_'); return shopeeDetailUrl(shopid, itemid); };
+  const use = (it, text) => {
+    const models = parseShopeeModels(text);
+    if (models?.length) expanded.set(it.id, models.map(m => ({
       ...it, id: `${it.id}_${m.id}`, name: `${it.name}【${m.name}】`, price: m.price, origPrice: null,
       priceRange: false, variant: m.name, baseName: it.name, qtyText: variantQtyText(m.name, it.name),
       tags: [...(it.tags || []), '已拆成各規格'],
     })));
+    return !!models;
+  };
+  // 先試直接讀（快）；蝦皮擋的話，連線元件 1.2.0 起改開一個背景分頁一次讀完
+  let n = 0;
+  for (; n < targets.length; n++) {
+    if (!alive()) return items;
+    onMsg(`讀取多規格價格 ${n + 1}/${targets.length}…`);
+    const res = await bridge.request(urlOf(targets[n]), 'direct');
+    if (!(res.ok && res.status < 400 && use(targets[n], res.text))) break;
     await new Promise(s => setTimeout(s, 350));
+  }
+  const rest = targets.slice(n);
+  if (rest.length && !newer('1.2.0', bridge.version || '0') && alive()) {
+    onMsg(`改從背景分頁讀取多規格價格（${rest.length} 筆）…`);
+    const res = await bridge.requestMany(rest.map(urlOf));
+    (res.results || []).forEach((r, k) => { if (r.ok && r.status < 400) use(rest[k], r.text); });
   }
   return items.flatMap(it => expanded.get(it.id) || [it]);
 }
@@ -217,7 +237,7 @@ async function loadMock() { return mockCache ||= await (await fetch('./sample-it
 async function search(kw) {
   kw = kw.trim();
   if (!kw) return;
-  state.kw = kw; state.token++; state.limit = 60; state.view = 'all'; state.filteredOpen = null;
+  state.kw = kw; state.token++; state.limit = 60; state.view = 'all'; state.filteredOpen = null; state.tf = { q: '', min: '', max: '', free: false, deal: false };
   history = [kw, ...history.filter(h => h !== kw)].slice(0, 8); store.set('history', history); renderHistory();
   const url = new URL(location.href); url.searchParams.set('q', kw); window.history.replaceState(null, '', url);
   if (!MOCK && !(await waitForBridge())) { renderBanner(); render(); return; }
@@ -318,9 +338,12 @@ function decideMetric(items) {
   const unitCount = {};
   items.forEach(i => { if (i.q.unit !== '件') unitCount[i.q.unit] = (unitCount[i.q.unit] || 0) + 1; });
   let domUnit = Object.entries(unitCount).sort((a, b) => b[1] - a[1])[0]?.[0] || '件';
-  let m = settings.metric;
-  // 自選單位（例如「u:片」＝每片多少錢）
-  if (m.startsWith('u:')) { domUnit = m.slice(2); m = 'unit'; }
+  let m = settings.metric, fellBack = null;
+  // 自選單位（例如「u:片」＝每片多少錢）；這次搜尋幾乎都換算不了（例如上次選「每入」，這次查面紙）就改回自動判斷
+  if (m.startsWith('u:')) {
+    const u = m.slice(2);
+    if (items.length >= 3 && share(i => unitsOf(i.q, u)) < 0.2) { fellBack = u; m = 'auto'; } else { domUnit = u; m = 'unit'; }
+  }
   if (m === 'auto') {
     m = share(i => i.q.totalSheets) >= 0.5 ? 'sheets'
       : share(i => i.q.totalMl) >= 0.5 ? 'ml'
@@ -339,7 +362,7 @@ function decideMetric(items) {
     }
   };
   const digits = m === 'price' ? 0 : m === 'unit' ? 2 : 1;
-  return { m, label, value, digits, domUnit };
+  return { m, label, value, digits, domUnit, fellBack };
 }
 // 換算、防誤判、找出各平台最划算（畫面和追蹤清單共用）
 function analyze(resMap, kw) {
@@ -876,9 +899,22 @@ function renderControls() {
   $('#coupangWow').addEventListener('change', e => { settings.coupangWow = e.target.checked; save(); });
   $('#metric').addEventListener('change', e => { settings.metric = e.target.value; save(); });
 }
+// 常買：自己釘選的關鍵字，放在搜尋框下面，一點就比
+let fav = store.get('fav', []);
+const isFav = kw => fav.some(f => normKw(f) === normKw(kw));
+function toggleFav(kw) {
+  kw = kw.trim();
+  if (!kw) return;
+  fav = isFav(kw) ? fav.filter(f => normKw(f) !== normKw(kw)) : [...fav, kw].slice(-16);
+  store.set('fav', fav); renderHistory(); render();
+}
 function renderHistory() {
-  $('#history').innerHTML = history.length ? `最近搜尋：${history.map(h => `<button type="button" data-h="${esc(h)}">${esc(h)}</button>`).join('')}` : '';
+  const rest = history.filter(h => !isFav(h));
+  $('#history').innerHTML = (fav.length ? `<div class="favrow"><span class="clabel">⭐ 常買</span>${fav.map(h => `<span class="favchip"><button type="button" data-h="${esc(h)}">${esc(h)}</button><button type="button" class="x" data-unfav="${esc(h)}" title="從常買移除">✕</button></span>`).join('')}</div>` : '')
+    + (rest.length ? `<div>最近搜尋：${rest.map(h => `<span class="hchip"><button type="button" data-h="${esc(h)}">${esc(h)}</button><button type="button" class="pin" data-fav="${esc(h)}" title="加到常買">☆</button></span>`).join('')}${fav.length ? '' : ' <span class="sub2">按 ☆ 可以加到「常買」，之後一點就比</span>'}</div>` : '');
   $('#history').querySelectorAll('[data-h]').forEach(b => b.addEventListener('click', () => { $('#kw').value = b.dataset.h; search(b.dataset.h); }));
+  $('#history').querySelectorAll('[data-fav]').forEach(b => b.addEventListener('click', () => toggleFav(b.dataset.fav)));
+  $('#history').querySelectorAll('[data-unfav]').forEach(b => b.addEventListener('click', () => toggleFav(b.dataset.unfav)));
 }
 
 function render() {
@@ -936,7 +972,7 @@ function render() {
   const fmtM = v => v == null ? '無法換算' : money(v, M.digits);
   const multiNote = i => i.multi ? `<br><span class="promotxt">🎁 ${esc(i.multi.label)}：買 ${i.multi.n} 件 ${money(i.multi.total)}，每件 ${money(i.multi.total / i.multi.n, i.multi.total % i.multi.n ? 1 : 0)}</span>` : '';
   const costNote = i => [i.cost.promoSave > 0 ? `🎉 ${i.cost.promos.join('＋')} −${money(i.cost.promoSave, i.cost.promoSave % 1 ? 1 : 0)}` : '', i.cost.ship ? `含運 ${money(i.cost.ship)}` : '', i.cost.back ? `回饋 −${money(i.cost.back, i.cost.back % 1 ? 1 : 0)}` : '', i.cost.gap > 0 ? `差 ${money(i.cost.gap)} 免運` : '', i.cost.bundle ? `買 ${i.cost.bundle.n} 組免運，每組 ${money(i.cost.bundle.each)}` : ''].filter(Boolean);
-  const bestHtml = `<h2 class="sec"><span class="ico">🏆</span>各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}</small></h2>
+  const bestHtml = `<h2 class="sec"><span class="ico">🏆</span>各平台最划算 <small>依「${esc(M.label)}」比較${net ? '・已算進運費和回饋（到手價）' : ''}${settings.metric === 'auto' ? '（自動判斷，可在上方切換）' : ''}${M.fellBack ? `（你選的「每${esc(M.fellBack)}」這次都換算不了，先用自動判斷）` : ''}</small></h2>
     <div class="best">${P_KEYS.filter(k => settings.platforms[k]).map(k => {
       const p = PLATFORMS[k], b = byPlat[k][0], r = state.res[k];
       if (!b) return `<div class="card bc empty" style="--pc:${p.color}"><span class="plat">${esc(p.name)}</span>${r.status === 'loading' ? '<span><span class="spin"></span>搜尋中…</span>' : '沒有可比較的商品'}</div>`;
@@ -1033,7 +1069,15 @@ function render() {
       }).join('')}</tbody></table></div>` : '';
 
   // 全部結果表格
-  const viewItems = items.filter(i => state.view === 'all' || i.platform === state.view);
+  const tf = state.tf;
+  const tfWords = tf.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const tfOn = tfWords.length || tf.min !== '' || tf.max !== '' || tf.free || tf.deal;
+  const isDeal = i => !!i.multi || (i.origPrice && i.origPrice > i.price) || (i.tags || []).some(t => /折|送|優惠/.test(t)) || i.cost.promoSave > 0;
+  const viewItems = items.filter(i => (state.view === 'all' || i.platform === state.view)
+    && tfWords.every(w => i.name.toLowerCase().includes(w))
+    && (tf.min === '' || i.pay >= +tf.min) && (tf.max === '' || i.pay <= +tf.max)
+    && (!tf.free || (i.tags || []).some(t => /免運/.test(t)) || (net && !i.cost.ship))
+    && (!tf.deal || isDeal(i)));
   const sorters = {
     metric: (a, b) => (a.mv ?? Infinity) - (b.mv ?? Infinity),
     price: (a, b) => a.price - b.price,
@@ -1045,7 +1089,15 @@ function render() {
   const arrow = k => state.sortBy === k ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '';
   const tableHtml = items.length ? `<h2 class="sec"><span class="ico">📋</span>全部結果 <small>${items.length} 筆・點欄位標題可排序・點數量可修正</small></h2>
     <div class="tabs">${['all', ...P_KEYS.filter(k => settings.platforms[k])].map(v => `<button type="button" data-view="${v}" class="${state.view === v ? 'on' : ''}">${v === 'all' ? '全部' : esc(PLATFORMS[v].name)} (${v === 'all' ? items.length : items.filter(i => i.platform === v).length})</button>`).join('')}</div>
-    <div class="card tablecard"><table>
+    <div class="tfbar">
+      <input type="search" id="tfQ" value="${esc(tf.q)}" placeholder="在結果裡找，例如：迪士尼" size="16">
+      <span class="tfprice">${net ? '到手價' : '售價'} $<input type="number" id="tfMin" min="0" value="${esc(tf.min)}" placeholder="最低">～$<input type="number" id="tfMax" min="0" value="${esc(tf.max)}" placeholder="最高"></span>
+      <label class="inline"><input type="checkbox" id="tfFree" ${tf.free ? 'checked' : ''}>只看免運</label>
+      <label class="inline" title="有特價、折扣標籤、買一送一，或套用到你填的活動"><input type="checkbox" id="tfDeal" ${tf.deal ? 'checked' : ''}>只看有優惠</label>
+      ${tfOn ? `<span class="sub2">符合 ${viewItems.length} 筆</span> <button type="button" class="link" id="tfClear">清除篩選</button>` : ''}
+    </div>
+    ${tfOn && !viewItems.length ? '<div class="card sub2">沒有符合篩選的商品，可以按「清除篩選」。</div>' : ''}
+    <div class="card tablecard" ${tfOn && !viewItems.length ? 'hidden' : ''}><table>
       <thead><tr><th>平台</th><th>商品</th><th>數量</th><th class="num" data-sort="price">售價${arrow('price')}</th>${net ? `<th class="num" data-sort="pay">到手價${arrow('pay')}</th>` : ''}<th class="num" data-sort="metric">${esc(M.label)}${arrow('metric')}</th><th class="num" data-sort="rating">評價${arrow('rating')}</th></tr></thead>
       <tbody>${shownItems.map((i, idx) => {
         const p = PLATFORMS[i.platform];
@@ -1068,11 +1120,12 @@ function render() {
   const watchBtn = bests.length ? `<div class="watchbar">${w
     ? `★ 已在追蹤清單${w.target != null ? `（目標 ${esc(M.label)} ${money(w.target, M.digits)}）` : ''} <button class="link" id="wEdit">改目標價</button>`
     : `<button type="button" id="wAdd">⭐ 追蹤「${esc(state.kw)}」的價格</button> <span class="sub2">之後每天打開網頁會自動檢查，降到目標價會標出來</span>`}
-    <span class="sharebar">${cart.some(c => normKw(c.kw) === normKw(state.kw)) ? '<span class="sub2">🛒 已在購物清單</span>' : '<button type="button" id="cartAdd">🛒 加入購物清單</button>'} <button type="button" id="shareLine">💬 傳到 LINE</button> <button type="button" class="link" id="shareCopy">複製比價結果</button></span></div>` : '';
+    <span class="sharebar"><button type="button" class="${isFav(state.kw) ? 'on' : ''}" id="favToggle" title="常買會放在搜尋框下面，一點就比">${isFav(state.kw) ? '⭐ 已在常買' : '☆ 加到常買'}</button> ${cart.some(c => normKw(c.kw) === normKw(state.kw)) ? '<span class="sub2">🛒 已在購物清單</span>' : '<button type="button" id="cartAdd">🛒 加入購物清單</button>'} <button type="button" id="shareLine">💬 傳到 LINE</button> <button type="button" class="link" id="shareCopy">複製比價結果</button></span></div>` : '';
 
   el.innerHTML = statusHtml + filteredHtml + watchBtn + bestHtml + analysisHtml + specHtml + tableHtml;
   $('#wAdd')?.addEventListener('click', () => editWatch(state.kw, M.label));
   $('#wEdit')?.addEventListener('click', () => editWatch(state.kw, M.label));
+  $('#favToggle')?.addEventListener('click', () => toggleFav(state.kw));
   $('#cartAdd')?.addEventListener('click', () => { addToCart(state.kw); render(); $('#cart').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
   const shareText = () => buildShareText({ M, byPlat, winner, net });
   $('#shareLine')?.addEventListener('click', () => window.open(`https://line.me/R/share?text=${encodeURIComponent(shareText())}`, '_blank', 'noopener'));
@@ -1088,6 +1141,15 @@ function render() {
   }));
   el.querySelectorAll('[data-retry]').forEach(b => b.addEventListener('click', () => runPlatform(b.dataset.retry, state.kw, state.token)));
   el.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => { state.view = b.dataset.view; state.limit = 60; render(); }));
+  // 快速篩選：打字時重畫表格，游標留在原本的框裡
+  const tfSet = (id, key, prop = 'value') => $(id)?.addEventListener(prop === 'value' ? 'input' : 'change', e => {
+    state.tf[key] = e.target[prop]; state.limit = 60;
+    const pos = prop === 'value' && e.target.type === 'search' ? e.target.selectionStart : null;
+    render();
+    if (prop === 'value') { const x = $(id); x.focus(); if (pos != null) x.setSelectionRange(pos, pos); }
+  });
+  tfSet('#tfQ', 'q'); tfSet('#tfMin', 'min'); tfSet('#tfMax', 'max'); tfSet('#tfFree', 'free', 'checked'); tfSet('#tfDeal', 'deal', 'checked');
+  $('#tfClear')?.addEventListener('click', () => { state.tf = { q: '', min: '', max: '', free: false, deal: false }; render(); });
   el.querySelectorAll('[data-sort]').forEach(th => th.addEventListener('click', () => {
     const k = th.dataset.sort;
     if (state.sortBy === k) state.sortDir *= -1; else { state.sortBy = k; state.sortDir = 1; }
@@ -1105,6 +1167,19 @@ function render() {
 // ---------- 更新紀錄（每次升版在最上面加一筆）----------
 // 新功能寫成 { t: 做了什麼, how: 怎麼用, why: 為什麼要做 }；小修可以只寫一句字串
 const CHANGELOG = [
+  { v: '2.5.0', d: '2026-12-05', items: [
+    { t: '⭐ 常買，一點就比',
+      how: '搜尋框下面「最近搜尋」每個關鍵字旁邊有 ☆，按一下就加到「⭐ 常買」；或是搜尋後按結果上方的「☆ 加到常買」。常買會固定排在搜尋框下面，點一下就重新比價，按 ✕ 移除。',
+      why: '衛生紙、洗衣精、保養液這種固定會買的東西，不用每次重打關鍵字，也不會被新的搜尋紀錄擠掉。' },
+    { t: '全部結果可以快速篩選',
+      how: '「📋 全部結果」上面多了一排：可以在結果裡再找字（例如「迪士尼」）、限定價格範圍、只看免運、只看有優惠（特價、折扣標籤、買一送一、你填的活動）。按「清除篩選」就回到全部。換新的關鍵字會自動清空。',
+      why: '結果常常有好幾十筆，想找特定款式或預算內的，要一直往下捲。' },
+    { t: '蝦皮多規格讀得到了（要更新連線元件）',
+      how: '網頁上方出現「連線元件有新版本」時，點「點這裡更新」→ 按「更新」，再重新整理這頁。之後蝦皮多規格的商品會在背景開一個分頁，一次讀完各規格的價格，讀完自動關掉。',
+      why: '實際測試發現蝦皮會擋直接讀取規格價格，所以多規格一直沒拆開、只能標 ⚠。改從蝦皮自己的分頁讀就正常了。' },
+    '修正：比較基準選了「每入」這類單位後，換搜別的東西（例如面紙）時幾乎全部顯示「無法換算」。現在這種情況會先改用自動判斷，並在標題旁邊說明。',
+    '修正：屈臣氏的評分顯示成一長串小數。',
+  ] },
   { v: '2.4.0', d: '2026-12-05', items: [
     { t: '🎁 買一送一、第2件折扣算進單價',
       how: '不用做任何事。平台在商品上標「買一送一」「第2件4折」「2件77折」「任2件$399」時，會用「買到優惠件數的平均每件價格」來比，商品下面會寫「🎁 買 2 件每件 $X」，卡片上也會寫要買幾件。按「＋要買」時數量會自動填成優惠件數。不想算進去，在「🔍 篩選」取消勾選「🎁 多件優惠算進單價」。目前屈臣氏最常有；康是美、寶雅的搜尋結果看不到這類活動，要自己看賣場頁。',
@@ -1221,7 +1296,7 @@ function renderVersion() {
 }
 
 // ---------- 備份／搬家：把存在這個瀏覽器的東西（設定、活動、追蹤、要買清單、價格紀錄…）匯出成檔案或文字，換電腦再匯入 ----------
-const BACKUP_NAMES = { settings: '設定（平台、篩選、運費、活動折扣）', overrides: '手動修正的數量', history: '搜尋紀錄', pricelog: '價格紀錄', watch: '追蹤清單', cart: '購物清單', buy: '已決定要買' };
+const BACKUP_NAMES = { settings: '設定（平台、篩選、運費、活動折扣）', overrides: '手動修正的數量', history: '搜尋紀錄', pricelog: '價格紀錄', watch: '追蹤清單', cart: '購物清單', buy: '已決定要買', fav: '常買' };
 function backupData() {
   const data = {};
   for (let n = 0; n < localStorage.length; n++) {
